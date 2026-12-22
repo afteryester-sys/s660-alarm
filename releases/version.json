@@ -2,6 +2,6 @@
   "versionCode": 4,
   "versionName": "1.1.0",
   "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.1.0/s660-alarm.apk",
-  "sha256": "1461a81bafbf4404691d95b32db5318d8245b3855fbbf718bc6c84efae3648d8",
+  "sha256": "40e6e156667f1069723be97213ab7caab3abf783d09bc53f605e96d0b5ffa411",
   "notes": "12 циферблатов 60 FPS (Apple/Google/Nothing/Braun/Flip/HUD/Aurora), стор циферблатов и синхронизация с afteryester.ru/services/clock"
 }

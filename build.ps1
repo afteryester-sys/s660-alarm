@@ -47,8 +47,11 @@ $javaFiles = @(Get-ChildItem -Recurse -Path $javaDir, $gen -Filter "*.java" | Fo
 if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 Write-Host "4. Converting bytecode to DEX (d8, min-api 19)..."
-$classFiles = @(Get-ChildItem -Recurse -Path $classes -Filter "*.class" | ForEach-Object { $_.FullName })
-& $d8 --lib $androidJar --min-api 19 --output $dexDir $classFiles
+$jar = "$jdkBin\jar.exe"
+$classesJar = "$out\classes.jar"
+& $jar cf $classesJar -C $classes .
+if ($LASTEXITCODE -ne 0) { throw "jar failed" }
+& $d8 --lib $androidJar --min-api 19 --output $dexDir $classesJar
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 Write-Host "5. Adding classes.dex to APK..."
