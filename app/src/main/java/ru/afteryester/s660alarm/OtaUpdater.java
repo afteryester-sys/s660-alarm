@@ -21,12 +21,14 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 public class OtaUpdater {
     public static final String CURL_BIN = "/data/local/s660-curl";
+    private static final AtomicBoolean OTA_RUNNING = new AtomicBoolean(false);
 
     public interface Callback {
         void onStatus(String msg);
@@ -97,6 +99,7 @@ public class OtaUpdater {
             String proto = u.getProtocol();
             int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(proto) ? 443 : 80);
             String ip = resolveHost(host);
+            String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
 
             File hdrFile = new File(outFile.getParentFile(), outFile.getName() + ".hdr");
             if (hdrFile.exists()) hdrFile.delete();
@@ -112,7 +115,7 @@ public class OtaUpdater {
             if (headerName != null && headerVal != null && headerName.length() > 0 && headerVal.length() > 0) {
                 cmd.add("-H"); cmd.add(headerName + ": " + headerVal);
             }
-            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + ip);
+            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
             cmd.add("-D"); cmd.add(hdrFile.getAbsolutePath());
             cmd.add("-o"); cmd.add(outFile.getAbsolutePath());
             cmd.add(current);
@@ -292,13 +295,33 @@ public class OtaUpdater {
     }
 
     public static void checkAndMaybeInstall(Context c, boolean autoInstall, Callback cb) {
-        UpdateInfo info = checkForUpdate(c, cb);
-        if (info != null && autoInstall) {
-            downloadAndInstall(c, info, cb);
+        if (!OTA_RUNNING.compareAndSet(false, true)) {
+            if (cb != null) cb.onStatus("Обновление уже выполняется...");
+            return;
+        }
+        try {
+            UpdateInfo info = checkForUpdate(c, cb);
+            if (info != null && autoInstall) {
+                downloadAndInstallLocked(c, info, cb);
+            }
+        } finally {
+            OTA_RUNNING.set(false);
         }
     }
 
     public static void downloadAndInstall(Context c, UpdateInfo info, Callback cb) {
+        if (!OTA_RUNNING.compareAndSet(false, true)) {
+            if (cb != null) cb.onStatus("Обновление уже выполняется...");
+            return;
+        }
+        try {
+            downloadAndInstallLocked(c, info, cb);
+        } finally {
+            OTA_RUNNING.set(false);
+        }
+    }
+
+    private static void downloadAndInstallLocked(Context c, UpdateInfo info, Callback cb) {
         File outFile = new File(c.getCacheDir(), "s660_alarm_update.apk");
 
         try {
@@ -343,13 +366,21 @@ public class OtaUpdater {
             os.writeBytes("chmod 644 " + apkPath + "\n");
             os.writeBytes("cp " + apkPath + " /data/local/tmp/s660_alarm_update.apk\n");
             os.writeBytes("chmod 644 /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("pm install -r /data/local/tmp/s660_alarm_update.apk\n");
+            os.writeBytes("RES=$(pm install -r /data/local/tmp/s660_alarm_update.apk 2>&1)\n");
+            os.writeBytes("echo \"$RES\"\n");
             os.writeBytes("rm -f /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("am start -n ru.afteryester.s660alarm/.MainActivity\n");
+            os.writeBytes("case \"$RES\" in *Success*) am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1 ;; esac\n");
             os.writeBytes("exit\n");
             os.flush();
             os.close();
-            return p.waitFor() == 0;
+            InputStream is = p.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[512];
+            int n;
+            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+            int rc = p.waitFor();
+            String out = new String(bos.toByteArray(), "UTF-8");
+            return rc == 0 && out.contains("Success");
         } catch (Exception e) {
             return false;
         }

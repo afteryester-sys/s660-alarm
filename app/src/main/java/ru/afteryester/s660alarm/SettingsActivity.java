@@ -36,6 +36,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,6 +77,7 @@ public class SettingsActivity extends Activity {
 
     private final Handler handler = new Handler();
     private boolean pollingPair = false;
+    private boolean updatingNightSwitch = false;
     private float swipeDownX = 0f, swipeDownY = 0f;
     private volatile boolean suppressTabSwipe = false;
 
@@ -231,20 +233,23 @@ public class SettingsActivity extends Activity {
         tabButtonsHost.removeAllViews();
         int alarmCount = 0;
         for (AlarmItem a : Prefs.getAlarms(this)) if (a.enabled) alarmCount++;
+        String otaSt = Prefs.get(this).getString(Prefs.KEY_OTA_LAST_STATUS, "");
+        String curVer = OtaUpdater.getLocalVersionName(this);
+        boolean hasUpd = otaSt != null && otaSt.contains("Доступно v") && !otaSt.contains("Доступно v" + curVer);
         String[] labels = new String[] {
-                "Главная",
-                "Циферблаты · " + Prefs.getEnabledFaces(this).size(),
-                alarmCount > 0 ? "Будильники · " + alarmCount : "Будильники",
-                "Настройки"
+                "⌂ Главная",
+                "⊞ Циферблаты · " + Prefs.getEnabledFaces(this).size(),
+                alarmCount > 0 ? "⏰ Будильники · " + alarmCount : "⏰ Будильники",
+                hasUpd ? "⚙ Настройки · UPD" : "⚙ Настройки · OK"
         };
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             boolean act = (i == activeTab);
-            Button b = pillBtn(labels[i], act ? 0xFFF8FAFC : 0x00000000, act ? 0xFF0F172A : 0xFF94A3B8, 13.5f);
+            Button b = pillBtn(labels[i], act ? 0xFFF8FAFC : 0x00000000, act ? 0xFF0F172A : 0xFF94A3B8, 13f);
             b.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
-            b.setPadding(18, 9, 18, 9);
-            b.setMinHeight(36);
-            b.setMinimumHeight(36);
+            b.setPadding(16, 9, 16, 9);
+            b.setMinHeight(38);
+            b.setMinimumHeight(38);
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     activeTab = idx;
@@ -291,6 +296,7 @@ public class SettingsActivity extends Activity {
         final Switch nightSw = makeSwitch("Ночной режим (тёмно-красный экран)", prefs.getBoolean(Prefs.KEY_NIGHT_MODE, false));
         nightSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                if (updatingNightSwitch) return;
                 prefs.edit().putBoolean(Prefs.KEY_NIGHT_MODE, on).commit();
                 Prefs.markConfigDirty(SettingsActivity.this);
                 applyWindowBrightness();
@@ -313,9 +319,16 @@ public class SettingsActivity extends Activity {
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
                 suppressTabSwipe = false;
                 float nb = (seekBar.getProgress() + 4) / 100f;
-                prefs.edit().putFloat(Prefs.KEY_BRIGHTNESS, nb).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                SharedPreferences.Editor ed = prefs.edit().putFloat(Prefs.KEY_BRIGHTNESS, nb);
+                boolean exitNight = nb >= 0.22f && nightSw.isChecked();
+                if (exitNight) ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
+                ed.commit();
                 Prefs.markConfigDirty(SettingsActivity.this);
-                if (nightSw.isChecked()) nightSw.setChecked(false);
+                if (exitNight) {
+                    updatingNightSwitch = true;
+                    nightSw.setChecked(false);
+                    updatingNightSwitch = false;
+                }
                 applyWindowBrightness();
             }
         });
@@ -356,7 +369,10 @@ public class SettingsActivity extends Activity {
         Button testBtn = pillBtn("Тест звонка", 0xFF334155, 0xFFF8FAFC, 13f);
         testBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startActivity(new Intent(SettingsActivity.this, AlarmRingActivity.class));
+                Intent ring = new Intent(SettingsActivity.this, AlarmRingActivity.class);
+                ring.putExtra("alarm_label", "Тест звонка");
+                ring.putExtra("is_test", true);
+                startActivity(ring);
             }
         });
         btnRow.addView(testBtn, rowBtnLp(0));
@@ -385,8 +401,14 @@ public class SettingsActivity extends Activity {
         wg2.setOrientation(LinearLayout.HORIZONTAL);
         wg2.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         wg2.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg2.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg2.addView(prefCheck(prefs, "Свет (Lux)", Prefs.KEY_W_LIGHT, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         wCard.addView(wg2);
+
+        LinearLayout wg3 = new LinearLayout(this);
+        wg3.setOrientation(LinearLayout.HORIZONTAL);
+        wg3.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg3.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2f));
+        wCard.addView(wg3);
 
         wCard.addView(sectionSub("Цвет акцента"));
         wCard.addView(buildAccentRow(prefs));
@@ -562,6 +584,7 @@ public class SettingsActivity extends Activity {
                         ring.putExtra("alarm_sunrise", a.sunrise);
                         ring.putExtra("alarm_vibrate", a.vibrate);
                         ring.putExtra("alarm_snooze_min", a.snoozeMin);
+                        ring.putExtra("is_test", true);
                         startActivity(ring);
                     }
                 });
@@ -578,7 +601,9 @@ public class SettingsActivity extends Activity {
                         Prefs.setAlarmsInternal(SettingsActivity.this, alarms);
                         AlarmHelper.scheduleAlarm(SettingsActivity.this);
                         Prefs.markConfigDirty(SettingsActivity.this);
-                        renderCurrentTab();
+                        handler.postDelayed(new Runnable() {
+                            @Override public void run() { if (sActive == SettingsActivity.this) renderCurrentTab(); }
+                        }, 180L);
                     }
                 });
                 row.addView(sw);
@@ -629,6 +654,15 @@ public class SettingsActivity extends Activity {
                     @Override public void onClick(View v) { togglePreview(rtId, local); }
                 });
                 rRow.addView(playBtn);
+
+                Button delBtn = pillBtn("✕", 0xFF3F1D24, 0xFFFCA5A5, 12f);
+                LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                delLp.leftMargin = 8;
+                delBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { confirmDeleteRingtone(rtId, rtName); }
+                });
+                rRow.addView(delBtn, delLp);
                 rtCard.addView(rRow);
             }
         }
@@ -695,6 +729,33 @@ public class SettingsActivity extends Activity {
         }
         body.addView(daysRow);
 
+        // Quick repeat presets (matching Website!)
+        LinearLayout presetsRow = new LinearLayout(this);
+        presetsRow.setOrientation(LinearLayout.HORIZONTAL);
+        presetsRow.setPadding(0, 6, 0, 0);
+        final String[] pNames = new String[]{"Будни", "Выходные", "Каждый день", "Один раз"};
+        final int[][] pDays = new int[][]{{1,2,3,4,5}, {6,7}, {1,2,3,4,5,6,7}, {}};
+        for (int i = 0; i < pNames.length; i++) {
+            final int[] set = pDays[i];
+            Button pb = pillBtn(pNames[i], 0xFF151C2B, 0xFFCBD5E1, 11f);
+            pb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    item.days.clear();
+                    for (int d : set) item.days.add(d);
+                    for (int k = 0; k < 7; k++) {
+                        GradientDrawable bg = new GradientDrawable();
+                        bg.setColor(item.days.contains(k + 1) ? 0xFF2563EB : 0xFF1E293B);
+                        bg.setCornerRadius(999f);
+                        dayBtns[k].setBackground(bg);
+                    }
+                }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            plp.rightMargin = (i < pNames.length - 1) ? 5 : 0;
+            presetsRow.addView(pb, plp);
+        }
+        body.addView(presetsRow);
+
         // Ringtone picker button
         final Button rtBtn = pillBtn("Мелодия: " + Prefs.getRingtoneDisplayName(this, item.ringtoneId), 0xFF1E293B, 0xFFF8FAFC, 13f);
         rtBtn.setOnClickListener(new View.OnClickListener() {
@@ -725,6 +786,28 @@ public class SettingsActivity extends Activity {
         rtlp.topMargin = 10;
         body.addView(rtBtn, rtlp);
 
+        // Snooze duration selector (matching Website!)
+        final int[] snoozeOpts = new int[]{1, 3, 5, 9, 10, 15, 20, 30};
+        final Button snBtn = pillBtn("Повтор (Snooze): " + item.snoozeMin + " мин", 0xFF1E293B, 0xFFF8FAFC, 13f);
+        snBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String[] lbls = new String[snoozeOpts.length];
+                for (int i = 0; i < snoozeOpts.length; i++) lbls[i] = snoozeOpts[i] + " мин";
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Интервал повтора")
+                        .setItems(lbls, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                item.snoozeMin = snoozeOpts[which];
+                                snBtn.setText("Повтор (Snooze): " + item.snoozeMin + " мин");
+                            }
+                        }).show();
+            }
+        });
+        LinearLayout.LayoutParams snlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        snlp.topMargin = 8;
+        body.addView(snBtn, snlp);
+
         final CheckBox sunriseCb = new CheckBox(this);
         sunriseCb.setText("Плавный рассвет (рост яркости и громкости)");
         sunriseCb.setTextColor(Color.WHITE);
@@ -746,7 +829,7 @@ public class SettingsActivity extends Activity {
                         item.label = lbl.length() > 0 ? lbl : "Будильник";
                         item.sunrise = sunriseCb.isChecked();
                         item.vibrate = vibCb.isChecked();
-                        item.enabled = true;
+                        item.enabled = (existing == null) ? true : existing.enabled;
 
                         List<AlarmItem> list = Prefs.getAlarms(SettingsActivity.this);
                         if (existing != null) {
@@ -895,7 +978,10 @@ public class SettingsActivity extends Activity {
         Button testRing = pillBtn("Тест звонка", 0xFF2563EB, 0xFFFFFFFF, 13f);
         testRing.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startActivity(new Intent(SettingsActivity.this, AlarmRingActivity.class));
+                Intent ring = new Intent(SettingsActivity.this, AlarmRingActivity.class);
+                ring.putExtra("alarm_label", "Тест звонка");
+                ring.putExtra("is_test", true);
+                startActivity(ring);
             }
         });
         sysRow.addView(testRing, rowBtnLp(8));
@@ -1044,7 +1130,12 @@ public class SettingsActivity extends Activity {
         try {
             previewPlayer = new MediaPlayer();
             previewPlayer.setAudioStreamType(AudioManager.STREAM_ALARM);
-            previewPlayer.setDataSource(f.getAbsolutePath());
+            FileInputStream fis = new FileInputStream(f);
+            try {
+                previewPlayer.setDataSource(fis.getFD());
+            } finally {
+                fis.close();
+            }
             previewPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(MediaPlayer mp) {
                     stopPreview();
@@ -1059,6 +1150,36 @@ public class SettingsActivity extends Activity {
             stopPreview();
             toast("Не удалось воспроизвести");
         }
+    }
+
+    private void confirmDeleteRingtone(final String rtId, final String rtName) {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить мелодию?")
+                .setMessage("«" + rtName + "» будет удалена и сброшена в привязанных будильниках.")
+                .setPositiveButton("Удалить", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        if (rtId.equals(previewRtId)) stopPreview();
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    SiteSync.deleteRemoteRingtone(SettingsActivity.this, rtId);
+                                    runOnUiThread(new Runnable() {
+                                        @Override public void run() {
+                                            toast("Мелодия удалена");
+                                            renderCurrentTab();
+                                        }
+                                    });
+                                } catch (final Exception e) {
+                                    runOnUiThread(new Runnable() {
+                                        @Override public void run() { toast("Ошибка: " + e.getMessage()); }
+                                    });
+                                }
+                            }
+                        }).start();
+                    }
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     // ==================== Pairing & OTA ====================
@@ -1298,6 +1419,10 @@ public class SettingsActivity extends Activity {
         b.setTextSize(sp);
         b.setTextColor(fg);
         b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
         d.setCornerRadius(999f);

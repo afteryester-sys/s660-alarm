@@ -20,11 +20,15 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
+import java.io.FileInputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
 public class AlarmRingActivity extends Activity {
+    private static volatile boolean sRinging = false;
+    public static boolean isRinging() { return sRinging; }
+
     private MediaPlayer player;
     private Vibrator vibrator;
     private final Handler handler = new Handler();
@@ -37,6 +41,9 @@ public class AlarmRingActivity extends Activity {
     private boolean sunrise = true;
     private boolean vibrate = true;
     private int snoozeMin = 9;
+    private boolean isTestAlarm = false;
+    private TextView timeTv, labelTv, rtTv;
+    private Button snoozeBtn;
 
     private final Runnable sunriseStep = new Runnable() {
         @Override
@@ -65,16 +72,7 @@ public class AlarmRingActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         );
 
-        Intent in = getIntent();
-        if (in != null) {
-            if (in.hasExtra("alarm_label")) alarmLabel = in.getStringExtra("alarm_label");
-            if (alarmLabel == null || alarmLabel.trim().length() == 0) alarmLabel = "Подъём!";
-            if (in.hasExtra("alarm_ringtone_id")) ringtoneId = in.getStringExtra("alarm_ringtone_id");
-            if (ringtoneId == null || ringtoneId.length() == 0) ringtoneId = "default";
-            sunrise = in.getBooleanExtra("alarm_sunrise", Prefs.get(this).getBoolean(Prefs.KEY_ALARM_SUNRISE, true));
-            vibrate = in.getBooleanExtra("alarm_vibrate", Prefs.get(this).getBoolean(Prefs.KEY_ALARM_VIBRATE, true));
-            snoozeMin = Math.max(1, Math.min(30, in.getIntExtra("alarm_snooze_min", Prefs.get(this).getInt(Prefs.KEY_ALARM_SNOOZE_MIN, 9))));
-        }
+        parseIntent(getIntent());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -82,7 +80,7 @@ public class AlarmRingActivity extends Activity {
         root.setBackgroundColor(0xFF0A0F1C);
         root.setPadding(48, 28, 48, 28);
 
-        TextView timeTv = new TextView(this);
+        timeTv = new TextView(this);
         timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
         timeTv.setTextSize(104f);
         timeTv.setTextColor(Color.WHITE);
@@ -90,7 +88,7 @@ public class AlarmRingActivity extends Activity {
         timeTv.setGravity(Gravity.CENTER);
         root.addView(timeTv);
 
-        TextView labelTv = new TextView(this);
+        labelTv = new TextView(this);
         labelTv.setText(alarmLabel);
         labelTv.setTextSize(28f);
         labelTv.setTextColor(0xFFFBBF24);
@@ -98,7 +96,7 @@ public class AlarmRingActivity extends Activity {
         labelTv.setPadding(0, 0, 0, 6);
         root.addView(labelTv);
 
-        TextView rtTv = new TextView(this);
+        rtTv = new TextView(this);
         rtTv.setText("♪ " + Prefs.getRingtoneDisplayName(this, ringtoneId));
         rtTv.setTextSize(15f);
         rtTv.setTextColor(0xFF94A3B8);
@@ -110,7 +108,7 @@ public class AlarmRingActivity extends Activity {
         btns.setOrientation(LinearLayout.HORIZONTAL);
         btns.setGravity(Gravity.CENTER);
 
-        Button snoozeBtn = new Button(this);
+        snoozeBtn = new Button(this);
         snoozeBtn.setText("Отложить +" + snoozeMin + " мин");
         snoozeBtn.setTextSize(20f);
         snoozeBtn.setTextColor(Color.WHITE);
@@ -146,7 +144,9 @@ public class AlarmRingActivity extends Activity {
         stopBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                AlarmHelper.cancelSnooze(AlarmRingActivity.this);
+                if (!isTestAlarm) {
+                    AlarmHelper.cancelSnooze(AlarmRingActivity.this);
+                }
                 stopAlarm();
                 finish();
             }
@@ -155,6 +155,31 @@ public class AlarmRingActivity extends Activity {
         root.addView(btns);
         setContentView(root);
 
+        sRinging = true;
+        startRingingNow();
+    }
+
+    private void parseIntent(Intent in) {
+        alarmLabel = "Подъём!";
+        ringtoneId = "default";
+        sunrise = Prefs.get(this).getBoolean(Prefs.KEY_ALARM_SUNRISE, true);
+        vibrate = Prefs.get(this).getBoolean(Prefs.KEY_ALARM_VIBRATE, true);
+        snoozeMin = Math.max(1, Math.min(30, Prefs.get(this).getInt(Prefs.KEY_ALARM_SNOOZE_MIN, 9)));
+        isTestAlarm = false;
+        if (in != null) {
+            if (in.hasExtra("alarm_label")) alarmLabel = in.getStringExtra("alarm_label");
+            if (alarmLabel == null || alarmLabel.trim().length() == 0) alarmLabel = "Подъём!";
+            if (in.hasExtra("alarm_ringtone_id")) ringtoneId = in.getStringExtra("alarm_ringtone_id");
+            if (ringtoneId == null || ringtoneId.length() == 0) ringtoneId = "default";
+            sunrise = in.getBooleanExtra("alarm_sunrise", sunrise);
+            vibrate = in.getBooleanExtra("alarm_vibrate", vibrate);
+            snoozeMin = Math.max(1, Math.min(30, in.getIntExtra("alarm_snooze_min", snoozeMin)));
+            isTestAlarm = in.getBooleanExtra("is_test", false);
+        }
+    }
+
+    private void startRingingNow() {
+        currentBright = 0.08f;
         startAlarmSound(sunrise);
         if (vibrate) {
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -162,6 +187,20 @@ public class AlarmRingActivity extends Activity {
                 vibrator.vibrate(new long[] { 0, 700, 500 }, 0);
             }
         }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        stopAlarm();
+        parseIntent(intent);
+        if (timeTv != null) timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+        if (labelTv != null) labelTv.setText(alarmLabel);
+        if (rtTv != null) rtTv.setText("♪ " + Prefs.getRingtoneDisplayName(this, ringtoneId));
+        if (snoozeBtn != null) snoozeBtn.setText("Отложить +" + snoozeMin + " мин");
+        sRinging = true;
+        startRingingNow();
     }
 
     private void startAlarmSound(boolean useSunrise) {
@@ -182,7 +221,13 @@ public class AlarmRingActivity extends Activity {
             File custom = SiteSync.findLocalRingtoneFile(this, ringtoneId);
             player = new MediaPlayer();
             if (custom != null && custom.exists() && custom.length() > 128) {
-                player.setDataSource(custom.getAbsolutePath());
+                // Pass FileDescriptor over Binder so Android 4.4 mediaserver can read app-private files
+                FileInputStream fis = new FileInputStream(custom);
+                try {
+                    player.setDataSource(fis.getFD());
+                } finally {
+                    fis.close();
+                }
             } else {
                 Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
                 if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -226,6 +271,7 @@ public class AlarmRingActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        sRinging = false;
         stopAlarm();
         super.onDestroy();
     }

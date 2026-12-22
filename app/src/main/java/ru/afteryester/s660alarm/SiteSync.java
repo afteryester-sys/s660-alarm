@@ -42,6 +42,8 @@ public class SiteSync {
     public static volatile int lastRamFree = 500;
     public static volatile int lastRamTotal = 964;
     public static volatile String lastWifi = "Wi-Fi";
+    public static volatile int lastWifiRssi = -100;
+    public static volatile int lastWifiPct = 0;
     public static volatile float lastLux = -1f;
 
     public static void pushSoon(final Context c) {
@@ -220,7 +222,10 @@ public class SiteSync {
             req.put("ramTotalMb", ramTotalMb);
             req.put("cpuPct", 0);
             req.put("wifiLabel", wifiLabel);
+            req.put("wifiRssi", lastWifiRssi);
+            req.put("wifiPct", lastWifiPct);
             req.put("lightLux", lightLux);
+            req.put("clientNow", System.currentTimeMillis());
             req.put("appVersion", OtaUpdater.getLocalVersionName(c));
             req.put("versionCode", OtaUpdater.getLocalVersionCode(c));
             req.put("uptimeSec", SystemClock.elapsedRealtime() / 1000L);
@@ -245,8 +250,14 @@ public class SiteSync {
             int remoteVer = j.optInt("configVersion", knownVer);
             boolean configApplied = j.optBoolean("configApplied", false);
             long currentDirtyAt = p.getLong(Prefs.KEY_SITE_DIRTY_AT, 0L);
+            boolean localEditInFlight = p.getBoolean(Prefs.KEY_SITE_DIRTY, false) && (currentDirtyAt != dirtyAtSent);
 
-            if (configApplied && currentDirtyAt == dirtyAtSent) {
+            if (localEditInFlight) {
+                // User made a newer local edit while this heartbeat was in flight; keep dirty=true so next push sends it!
+                if (configApplied && remoteVer > knownVer) {
+                    p.edit().putInt(Prefs.KEY_SITE_CONFIG_VER, remoteVer).commit();
+                }
+            } else if (configApplied) {
                 p.edit().putBoolean(Prefs.KEY_SITE_DIRTY, false).putInt(Prefs.KEY_SITE_CONFIG_VER, remoteVer).commit();
             } else if (remoteVer > knownVer && j.has("config")) {
                 applyRemoteConfig(c, j.getJSONObject("config"));
@@ -451,11 +462,79 @@ public class SiteSync {
         fos.flush();
         fos.close();
 
-        // Add to local ringtone list cache
-        JSONArray cur = Prefs.getRingtonesJson(c);
-        cur.put(rt);
-        p.edit().putString(Prefs.KEY_RINGTONES_JSON, cur.toString()).commit();
+        // Add to local ringtone list cache and sync bumped configVersion so next edit doesn't conflict
+        JSONArray rtsArr = j.optJSONArray("ringtones");
+        SharedPreferences.Editor ed = p.edit();
+        if (rtsArr != null) {
+            ed.putString(Prefs.KEY_RINGTONES_JSON, rtsArr.toString());
+        } else {
+            JSONArray cur = Prefs.getRingtonesJson(c);
+            cur.put(rt);
+            ed.putString(Prefs.KEY_RINGTONES_JSON, cur.toString());
+        }
+        int newVer = j.optInt("configVersion", -1);
+        if (newVer > 0 && !p.getBoolean(Prefs.KEY_SITE_DIRTY, false)) {
+            ed.putInt(Prefs.KEY_SITE_CONFIG_VER, newVer);
+        }
+        ed.commit();
         return id;
+    }
+
+    public static void deleteRemoteRingtone(Context c, String rtId) throws Exception {
+        SharedPreferences p = Prefs.get(c);
+        String token = p.getString(Prefs.KEY_SITE_TOKEN, null);
+        if (token == null || token.length() < 8) {
+            throw new Exception("Сначала подключите сайт в Настройках");
+        }
+        String base = p.getString(Prefs.KEY_SITE_BASE, Prefs.DEFAULT_SITE_BASE);
+        synchronized (SYNC_LOCK) {
+            URL u = new URL(base + "/api/clock/device/ringtones/" + rtId);
+            String host = u.getHost();
+            int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
+            String ip = InetAddress.getByName(host).getHostAddress();
+            String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
+            File respFile = new File(c.getCacheDir(), "sync_del_" + Thread.currentThread().getId() + ".json");
+
+            List<String> cmd = new ArrayList<String>();
+            cmd.add(OtaUpdater.CURL_BIN);
+            cmd.add("-sS");
+            cmd.add("-k");
+            cmd.add("--connect-timeout"); cmd.add("8");
+            cmd.add("--max-time"); cmd.add("15");
+            cmd.add("-X"); cmd.add("DELETE");
+            cmd.add("-H"); cmd.add("X-Clock-Token: " + token);
+            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
+            cmd.add("-o"); cmd.add(respFile.getAbsolutePath());
+            cmd.add(u.toString());
+
+            Process proc = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
+            InputStream es = proc.getErrorStream();
+            ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
+            byte[] tmp = new byte[512];
+            int n;
+            while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
+            int rc = proc.waitFor();
+            if (rc != 0) {
+                respFile.delete();
+                throw new Exception("curl(" + rc + ")");
+            }
+            FileInputStream fis = new FileInputStream(respFile);
+            ByteArrayOutputStream rbuf = new ByteArrayOutputStream();
+            while ((n = fis.read(tmp)) != -1) rbuf.write(tmp, 0, n);
+            fis.close();
+            respFile.delete();
+            JSONObject j = new JSONObject(new String(rbuf.toByteArray(), "UTF-8"));
+            if (!j.optBoolean("ok", false)) {
+                throw new Exception(j.optString("error", "Ошибка удаления"));
+            }
+            File local = findLocalRingtoneFile(c, rtId);
+            if (local != null && local.exists()) local.delete();
+            JSONArray rts = j.optJSONArray("ringtones");
+            if (rts != null) p.edit().putString(Prefs.KEY_RINGTONES_JSON, rts.toString()).commit();
+            if (j.has("config")) applyRemoteConfig(c, j.getJSONObject("config"));
+            int newVer = j.optInt("configVersion", -1);
+            if (newVer > 0) p.edit().putInt(Prefs.KEY_SITE_CONFIG_VER, newVer).putBoolean(Prefs.KEY_SITE_DIRTY, false).commit();
+        }
     }
 
     public static void handleTestAlarmCommand(Context c, JSONObject cmd) {
@@ -465,6 +544,7 @@ public class SiteSync {
         ring.putExtra("alarm_sunrise", cmd.optBoolean("sunrise", false));
         ring.putExtra("alarm_vibrate", cmd.optBoolean("vibrate", true));
         ring.putExtra("alarm_snooze_min", 5);
+        ring.putExtra("is_test", true);
         ring.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         c.startActivity(ring);
     }

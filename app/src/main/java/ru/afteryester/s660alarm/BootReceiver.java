@@ -18,7 +18,9 @@ public class BootReceiver extends BroadcastReceiver {
         AlarmHelper.scheduleOtaCheck(context);
 
         if (isReplaced || autoStart) {
-            boolean anyFg = MainActivity.isInForeground() || SettingsActivity.isInForeground();
+            boolean anyFg = MainActivity.isInForeground()
+                    || SettingsActivity.isInForeground()
+                    || AlarmRingActivity.isRinging();
             if (isReplaced || !anyFg) {
                 launchMain(context);
             }

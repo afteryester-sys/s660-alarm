@@ -357,10 +357,13 @@ public class MainActivity extends Activity implements SensorEventListener {
                     } else if (draggingVertical) {
                         float nb = getWindow().getAttributes().screenBrightness;
                         if (nb >= 0.04f) {
-                            Prefs.get(MainActivity.this).edit()
-                                    .putFloat(Prefs.KEY_BRIGHTNESS, nb)
-                                    .putBoolean(Prefs.KEY_NIGHT_MODE, false)
-                                    .commit();
+                            SharedPreferences.Editor ed = Prefs.get(MainActivity.this).edit()
+                                    .putFloat(Prefs.KEY_BRIGHTNESS, nb);
+                            // Don't blind user by turning off Night Mode on tiny downward drags
+                            if (nb >= 0.22f) {
+                                ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
+                            }
+                            ed.commit();
                             Prefs.markConfigDirty(MainActivity.this);
                         }
                         handler.removeCallbacks(hudFadeTick);
@@ -407,24 +410,33 @@ public class MainActivity extends Activity implements SensorEventListener {
             if (wm != null && wm.isWifiEnabled()) {
                 WifiInfo wi = wm.getConnectionInfo();
                 if (wi != null && wi.getNetworkId() != -1) {
-                    int pct = Math.max(0, Math.min(100, WifiManager.calculateSignalLevel(wi.getRssi(), 100)));
+                    int rssi = wi.getRssi();
+                    int pct = Math.max(0, Math.min(100, WifiManager.calculateSignalLevel(rssi, 100)));
                     String ssid = wi.getSSID();
                     if (ssid != null) ssid = ssid.replace("\"", "");
                     if (ssid == null || ssid.equals("<unknown ssid>")) ssid = "Wi-Fi";
                     if (ssid.length() > 10) ssid = ssid.substring(0, 10);
                     clockView.wifiPct = pct;
                     clockView.wifiLabel = ssid + " " + pct + "%";
+                    SiteSync.lastWifiRssi = rssi;
+                    SiteSync.lastWifiPct = pct;
                 } else {
                     clockView.wifiPct = 0;
                     clockView.wifiLabel = "Не подкл.";
+                    SiteSync.lastWifiRssi = -100;
+                    SiteSync.lastWifiPct = 0;
                 }
             } else {
                 clockView.wifiPct = 0;
                 clockView.wifiLabel = "Выкл";
+                SiteSync.lastWifiRssi = -100;
+                SiteSync.lastWifiPct = 0;
             }
         } catch (Exception e) {
             clockView.wifiPct = 0;
             clockView.wifiLabel = "Н/Д";
+            SiteSync.lastWifiRssi = -100;
+            SiteSync.lastWifiPct = 0;
         }
         clockView.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
     }

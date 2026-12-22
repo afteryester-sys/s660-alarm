@@ -3,16 +3,33 @@ package ru.afteryester.s660alarm;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.PowerManager;
 
 public class OtaCheckReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(final Context context, Intent intent) {
         if (!Prefs.isOtaAutoCheck(context)) return;
         final boolean autoInstall = Prefs.isOtaAutoUpdate(context);
+        final PendingResult pending = goAsync();
+        final Context appCtx = context.getApplicationContext();
+        PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
+        final PowerManager.WakeLock wl = pm != null
+                ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "s660alarm:ota")
+                : null;
+        if (wl != null) {
+            try { wl.acquire(120_000L); } catch (Exception ignored) {}
+        }
         new Thread(new Runnable() {
             @Override
             public void run() {
-                OtaUpdater.checkAndMaybeInstall(context.getApplicationContext(), autoInstall, null);
+                try {
+                    OtaUpdater.checkAndMaybeInstall(appCtx, autoInstall, null);
+                } finally {
+                    if (wl != null && wl.isHeld()) {
+                        try { wl.release(); } catch (Exception ignored) {}
+                    }
+                    try { pending.finish(); } catch (Exception ignored) {}
+                }
             }
         }).start();
     }
