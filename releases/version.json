@@ -1,0 +1,7 @@
+{
+  "versionCode": 1,
+  "versionName": "1.0.0",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.0.0/s660-alarm.apk",
+  "sha256": "dd3cfe0510c883ca761044687a12478eb43e4ab9b8ffcdb53bc7adf530190f01",
+  "notes": "Первый релиз: 4 циферблата, виджеты, будильник с рассветом, OTA (GitHub + VPS РФ)"
+}
