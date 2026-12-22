@@ -7,11 +7,12 @@ import android.content.Intent;
 public class OtaCheckReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(final Context context, Intent intent) {
-        if (!Prefs.get(context).getBoolean(Prefs.KEY_OTA_AUTO, true)) return;
+        if (!Prefs.isOtaAutoCheck(context)) return;
+        final boolean autoInstall = Prefs.isOtaAutoUpdate(context);
         new Thread(new Runnable() {
             @Override
             public void run() {
-                OtaUpdater.checkAndMaybeInstall(context, true, null);
+                OtaUpdater.checkAndMaybeInstall(context.getApplicationContext(), autoInstall, null);
             }
         }).start();
     }

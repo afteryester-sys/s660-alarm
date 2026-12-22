@@ -1,30 +1,83 @@
 package ru.afteryester.s660alarm;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.TimePickerDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.TimePicker;
+import android.widget.Toast;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
+/**
+ * 4-tab Pill-Slider Control Menu for Lenovo S660 (960x540, API 19):
+ *   0: Главная      — telemetry tiles, night mode, brightness, accent, quick actions
+ *   1: Циферблаты   — 12 live watchfaces store + colon mode + widgets
+ *   2: Будильники   — Apple-style alarms list, repeat schedule, labels, custom ringtones
+ *   3: Настройки    — site pairing, auto-start on boot, auto-check/auto-update OTA, tests
+ */
 public class SettingsActivity extends Activity {
+    public static final String EXTRA_INITIAL_TAB = "initial_tab";
+    private static final int REQ_PICK_AUDIO = 4201;
+
+    private static volatile SettingsActivity sActive = null;
+    public static boolean isInForeground() { return sActive != null; }
+    public static void notifyRemoteConfigUpdated() {
+        final SettingsActivity a = sActive;
+        if (a != null) {
+            a.runOnUiThread(new Runnable() {
+                @Override public void run() { a.renderCurrentTab(); }
+            });
+        }
+    }
+
+    private int activeTab = 0;
+    private String selectedCat = "ALL";
+    private LinearLayout tabButtonsHost;
+    private LinearLayout contentHost;
+    private ScrollView contentScroll;
     private TextView otaStatusTv, pairCodeTv, siteStatusTv;
     private Button otaCheckBtn, otaInstallBtn, pairBtn;
     private OtaUpdater.UpdateInfo pendingUpdate;
+    private MediaPlayer previewPlayer;
+    private String previewRtId = null;
+
     private final Handler handler = new Handler();
     private boolean pollingPair = false;
+    private float swipeDownX = 0f, swipeDownY = 0f;
+    private volatile boolean suppressTabSwipe = false;
 
     private final Runnable pollPairTick = new Runnable() {
         @Override public void run() {
@@ -36,10 +89,8 @@ public class SettingsActivity extends Activity {
                         pollingPair = false;
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                pairCodeTv.setText("✓ Подключено к afteryester.ru!");
-                                pairCodeTv.setTextColor(0xFF34D399);
-                                siteStatusTv.setText("Сайт: Подключено");
-                                pairBtn.setText("Переподключить");
+                                toast("Подключено к afteryester.ru!");
+                                renderCurrentTab();
                             }
                         });
                     }
@@ -49,219 +100,989 @@ public class SettingsActivity extends Activity {
         }
     };
 
+    private final Runnable liveSyncTick = new Runnable() {
+        @Override public void run() {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    SiteSync.sendHeartbeat(
+                            SettingsActivity.this,
+                            SiteSync.lastBat, SiteSync.lastCharging, SiteSync.lastBatTemp,
+                            SiteSync.lastRamFree, SiteSync.lastRamTotal, SiteSync.lastWifi, SiteSync.lastLux,
+                            new SiteSync.OnRemoteConfigListener() {
+                                @Override public void onConfigUpdated() {
+                                    runOnUiThread(new Runnable() {
+                                        @Override public void run() {
+                                            applyWindowBrightness();
+                                            renderCurrentTab();
+                                        }
+                                    });
+                                }
+                                @Override public void onRemoteCommand(final JSONObject cmd) {
+                                    final String type = cmd.optString("type", "");
+                                    if ("test_alarm".equals(type)) {
+                                        runOnUiThread(new Runnable() {
+                                            @Override public void run() { SiteSync.handleTestAlarmCommand(SettingsActivity.this, cmd); }
+                                        });
+                                    } else if ("ota".equals(type)) {
+                                        OtaUpdater.checkAndMaybeInstall(getApplicationContext(), true, null);
+                                    } else if ("check_ota".equals(type)) {
+                                        OtaUpdater.checkForUpdate(getApplicationContext(), null);
+                                    }
+                                }
+                            }
+                    );
+                }
+            }).start();
+            handler.postDelayed(this, 3000L);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        final SharedPreferences prefs = Prefs.get(this);
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(0xFF070B14);
+        activeTab = Math.max(0, Math.min(3, getIntent().getIntExtra(EXTRA_INITIAL_TAB, 0)));
+        OtaUpdater.sanitizeStaleStatus(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(32, 20, 32, 32);
-        scroll.addView(root);
+        root.setBackgroundColor(0xFF0A0E17);
+        root.setPadding(16, 12, 16, 10);
 
-        // Header
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("Настройки S660 Clock");
-        title.setTextSize(24f);
-        title.setTextColor(0xFFF8FAFC);
-        header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        // Top pill-slider bar (matching Screenshot 2 capsule rail style, dark glass for bedside)
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        Button storeBtn = makeBtn("Стор (12)", 0xFF2563EB, 0xFFFFFFFF);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.rightMargin = 10;
-        storeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(SettingsActivity.this, StoreActivity.class));
-            }
-        });
-        header.addView(storeBtn, slp);
+        HorizontalScrollView railScroll = new HorizontalScrollView(this);
+        railScroll.setHorizontalScrollBarEnabled(false);
+        GradientDrawable railBg = new GradientDrawable();
+        railBg.setColor(0xFF151C2B);
+        railBg.setCornerRadius(999f);
+        railBg.setStroke(1, 0xFF28344B);
+        railScroll.setBackground(railBg);
+        railScroll.setPadding(4, 4, 4, 4);
 
-        Button backBtn = makeBtn("← Назад", 0xFF1E293B, 0xFFFFFFFF);
-        backBtn.setOnClickListener(new View.OnClickListener() {
+        tabButtonsHost = new LinearLayout(this);
+        tabButtonsHost.setOrientation(LinearLayout.HORIZONTAL);
+        tabButtonsHost.setGravity(Gravity.CENTER_VERTICAL);
+        railScroll.addView(tabButtonsHost);
+
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        rlp.rightMargin = 10;
+        topRow.addView(railScroll, rlp);
+
+        Button closeBtn = pillBtn("← Часы", 0xFF1E293B, 0xFFF8FAFC, 13f);
+        closeBtn.setPadding(16, 10, 16, 10);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
-        header.addView(backBtn);
-        root.addView(header);
+        topRow.addView(closeBtn);
+        root.addView(topRow);
 
-        // --- SECTION: SITE PAIRING ---
-        root.addView(sectionTitle("СВЯЗЬ С САЙТОМ AFTERYESTER.RU"));
-        String curTok = prefs.getString(Prefs.KEY_SITE_TOKEN, null);
-        siteStatusTv = new TextView(this);
-        siteStatusTv.setText("Сайт: " + (curTok != null ? "Подключено (" + prefs.getString(Prefs.KEY_SITE_STATUS, "Онлайн") + ")" : "Не привязано"));
-        siteStatusTv.setTextSize(16f);
-        siteStatusTv.setTextColor(curTok != null ? 0xFF34D399 : 0xFFCBD5E1);
-        root.addView(siteStatusTv);
-
-        pairCodeTv = new TextView(this);
-        pairCodeTv.setTextSize(34f);
-        pairCodeTv.setTextColor(0xFF38BDF8);
-        pairCodeTv.setPadding(0, 6, 0, 8);
-        pairCodeTv.setVisibility(View.GONE);
-        root.addView(pairCodeTv);
-
-        LinearLayout siteBtns = new LinearLayout(this);
-        siteBtns.setOrientation(LinearLayout.HORIZONTAL);
-        pairBtn = makeBtn(curTok != null ? "Переподключить по коду" : "Подключить сайт (код)", 0xFF38BDF8, 0xFF07131E);
-        pairBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                requestPairCode();
-            }
-        });
-        siteBtns.addView(pairBtn);
-        root.addView(siteBtns);
-
-        // --- SECTION: ALARM ---
-        root.addView(sectionTitle("БУДИЛЬНИК"));
-        final Switch alarmSw = makeSwitch("Будильник (" +
-                String.format("%02d:%02d", prefs.getInt(Prefs.KEY_ALARM_HOUR, 7), prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) + ")",
-                prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false));
-        alarmSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
-                prefs.edit().putBoolean(Prefs.KEY_ALARM_ENABLED, on).commit();
-                AlarmHelper.scheduleAlarm(SettingsActivity.this);
-            }
-        });
-        root.addView(alarmSw);
-
-        LinearLayout alarmRow = new LinearLayout(this);
-        alarmRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button timeBtn = makeBtn("Выбрать время", 0xFF38BDF8, 0xFF07131E);
-        timeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new TimePickerDialog(SettingsActivity.this, new TimePickerDialog.OnTimeSetListener() {
-                    @Override public void onTimeSet(TimePicker view, int h, int m) {
-                        prefs.edit().putInt(Prefs.KEY_ALARM_HOUR, h).putInt(Prefs.KEY_ALARM_MIN, m).putBoolean(Prefs.KEY_ALARM_ENABLED, true).commit();
-                        alarmSw.setChecked(true);
-                        alarmSw.setText("Будильник (" + String.format("%02d:%02d", h, m) + ")");
-                        AlarmHelper.scheduleAlarm(SettingsActivity.this);
+        contentScroll = new ScrollView(this) {
+            @Override
+            public boolean onInterceptTouchEvent(MotionEvent ev) {
+                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                    suppressTabSwipe = false;
+                    swipeDownX = ev.getX();
+                    swipeDownY = ev.getY();
+                } else if (ev.getAction() == MotionEvent.ACTION_UP && !suppressTabSwipe) {
+                    float dx = ev.getX() - swipeDownX;
+                    float dy = ev.getY() - swipeDownY;
+                    if (Math.abs(dx) > 150f && Math.abs(dx) > Math.abs(dy) * 2.5f) {
+                        int next = dx < 0 ? Math.min(3, activeTab + 1) : Math.max(0, activeTab - 1);
+                        if (next != activeTab) {
+                            activeTab = next;
+                            renderTabBar();
+                            renderCurrentTab();
+                            contentScroll.scrollTo(0, 0);
+                            return true;
+                        }
                     }
-                }, prefs.getInt(Prefs.KEY_ALARM_HOUR, 7), prefs.getInt(Prefs.KEY_ALARM_MIN, 30), true).show();
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+        };
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        slp.topMargin = 10;
+        contentHost = new LinearLayout(this);
+        contentHost.setOrientation(LinearLayout.VERTICAL);
+        contentHost.setPadding(4, 4, 4, 24);
+        contentScroll.addView(contentHost);
+        root.addView(contentScroll, slp);
+
+        setContentView(root);
+        applyWindowBrightness();
+        renderTabBar();
+        renderCurrentTab();
+    }
+
+    private void applyWindowBrightness() {
+        SharedPreferences p = Prefs.get(this);
+        boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
+        float b = night ? 0.18f : Math.max(0.25f, p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f));
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = b;
+        getWindow().setAttributes(lp);
+    }
+
+    private void renderTabBar() {
+        tabButtonsHost.removeAllViews();
+        int alarmCount = 0;
+        for (AlarmItem a : Prefs.getAlarms(this)) if (a.enabled) alarmCount++;
+        String[] labels = new String[] {
+                "Главная",
+                "Циферблаты · " + Prefs.getEnabledFaces(this).size(),
+                alarmCount > 0 ? "Будильники · " + alarmCount : "Будильники",
+                "Настройки"
+        };
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean act = (i == activeTab);
+            Button b = pillBtn(labels[i], act ? 0xFFF8FAFC : 0x00000000, act ? 0xFF0F172A : 0xFF94A3B8, 13.5f);
+            b.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
+            b.setPadding(18, 9, 18, 9);
+            b.setMinHeight(36);
+            b.setMinimumHeight(36);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    activeTab = idx;
+                    renderTabBar();
+                    renderCurrentTab();
+                    contentScroll.scrollTo(0, 0);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = 2;
+            tabButtonsHost.addView(b, lp);
+        }
+    }
+
+    private void renderCurrentTab() {
+        renderTabBar();
+        contentHost.removeAllViews();
+        if (activeTab == 0) buildHomeTab();
+        else if (activeTab == 1) buildFacesTab();
+        else if (activeTab == 2) buildAlarmsTab();
+        else buildSettingsTab();
+    }
+
+    // ==================== TAB 0: ГЛАВНАЯ ====================
+    private void buildHomeTab() {
+        final SharedPreferences prefs = Prefs.get(this);
+
+        // Telemetry 4-tile row
+        LinearLayout tiles = new LinearLayout(this);
+        tiles.setOrientation(LinearLayout.HORIZONTAL);
+        tiles.addView(statTile("БАТАРЕЯ", SiteSync.lastBat + "%" + (SiteSync.lastCharging ? " ⚡" : ""), 0xFF34D399), tileLp(8));
+        tiles.addView(statTile("ОЗУ СВОБ.", SiteSync.lastRamFree + " МБ", 0xFF60A5FA), tileLp(8));
+        tiles.addView(statTile("WI-FI", SiteSync.lastWifi, 0xFFFBBF24), tileLp(8));
+        String tok = prefs.getString(Prefs.KEY_SITE_TOKEN, null);
+        String st = tok != null ? prefs.getString(Prefs.KEY_SITE_STATUS, "Онлайн") : "Не привязан";
+        tiles.addView(statTile("САЙТ", st, tok != null ? 0xFF38BDF8 : 0xFF94A3B8), tileLp(0));
+        contentHost.addView(tiles);
+
+        // Quick Controls card
+        LinearLayout card = makeCard();
+        card.addView(cardTitle("Быстрое управление"));
+
+        final Switch nightSw = makeSwitch("Ночной режим (тёмно-красный экран)", prefs.getBoolean(Prefs.KEY_NIGHT_MODE, false));
+        nightSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_NIGHT_MODE, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+                applyWindowBrightness();
             }
         });
-        alarmRow.addView(timeBtn);
+        card.addView(nightSw);
 
-        Button testRingBtn = makeBtn("Тест звонка", 0xFF334155, 0xFFFFFFFF);
-        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        trLp.leftMargin = 12;
-        testRingBtn.setOnClickListener(new View.OnClickListener() {
+        final TextView brLbl = labelTv("Яркость экрана: " + Math.round(prefs.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f) * 100) + "%", 14f, 0xFFE2E8F0);
+        brLbl.setPadding(0, 10, 0, 4);
+        card.addView(brLbl);
+
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(96);
+        sb.setProgress(Math.max(0, Math.min(96, Math.round(prefs.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f) * 100) - 4)));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int prog, boolean fromUser) {
+                brLbl.setText("Яркость экрана: " + (prog + 4) + "%");
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { suppressTabSwipe = true; }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                suppressTabSwipe = false;
+                float nb = (seekBar.getProgress() + 4) / 100f;
+                prefs.edit().putFloat(Prefs.KEY_BRIGHTNESS, nb).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+                if (nightSw.isChecked()) nightSw.setChecked(false);
+                applyWindowBrightness();
+            }
+        });
+        card.addView(sb);
+
+        card.addView(sectionSub("Акцентный цвет"));
+        card.addView(buildAccentRow(prefs));
+
+        card.addView(sectionSub("Мигание точек"));
+        card.addView(buildColonModeRow(prefs));
+
+        contentHost.addView(card, cardLp());
+
+        // Quick Actions row
+        LinearLayout actionsCard = makeCard();
+        int curFace = prefs.getInt(Prefs.KEY_FACE, 0);
+        String faceName = (curFace >= 0 && curFace < Prefs.FACE_COUNT) ? Prefs.FACE_NAMES[curFace] : "—";
+        actionsCard.addView(labelTv("Активный циферблат: " + faceName, 14f, 0xFFF8FAFC));
+        actionsCard.addView(labelTv("Будильник: " + AlarmHelper.getCountdownText(this), 13.5f, 0xFF93C5FD));
+        actionsCard.addView(labelTv("OTA: v" + OtaUpdater.getLocalVersionName(this) + " • " + prefs.getString(Prefs.KEY_OTA_LAST_STATUS, "Готово"), 13f, 0xFF94A3B8));
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(0, 12, 0, 0);
+
+        Button facesBtn = pillBtn("Сменить стиль", 0xFF2563EB, 0xFFFFFFFF, 13f);
+        facesBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activeTab = 1; renderCurrentTab(); }
+        });
+        btnRow.addView(facesBtn, rowBtnLp(8));
+
+        Button alBtn = pillBtn("Будильники", 0xFF1E293B, 0xFFF8FAFC, 13f);
+        alBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activeTab = 2; renderCurrentTab(); }
+        });
+        btnRow.addView(alBtn, rowBtnLp(8));
+
+        Button testBtn = pillBtn("Тест звонка", 0xFF334155, 0xFFF8FAFC, 13f);
+        testBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(SettingsActivity.this, AlarmRingActivity.class));
             }
         });
-        alarmRow.addView(testRingBtn, trLp);
-        root.addView(alarmRow);
+        btnRow.addView(testBtn, rowBtnLp(0));
+        actionsCard.addView(btnRow);
+        contentHost.addView(actionsCard, cardLp());
+    }
 
-        root.addView(prefCheck(prefs, "Плавный рассвет (рост яркости и громкости)", Prefs.KEY_ALARM_SUNRISE, true));
-        root.addView(prefCheck(prefs, "Вибрация при звонке", Prefs.KEY_ALARM_VIBRATE, true));
+    // ==================== TAB 1: ЦИФЕРБЛАТЫ, ВИДЖЕТЫ И КАСТОМ ====================
+    private void buildFacesTab() {
+        final SharedPreferences prefs = Prefs.get(this);
 
-        // --- SECTION: ACCENT COLOR ---
-        root.addView(sectionTitle("ЦВЕТОВАЯ ТЕМА"));
-        LinearLayout colorRow = new LinearLayout(this);
-        colorRow.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < Prefs.ACCENT_COLORS.length; i++) {
-            final int idx = i;
-            Button cb = makeBtn(Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14);
-            cb.setTextSize(12f);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            lp.rightMargin = (i < Prefs.ACCENT_COLORS.length - 1) ? 6 : 0;
+        // Widgets & customization card
+        LinearLayout wCard = makeCard();
+        wCard.addView(cardTitle("Виджеты и кастомизация"));
+        wCard.addView(sectionSub("Мигание точек"));
+        wCard.addView(buildColonModeRow(prefs));
+
+        LinearLayout wg1 = new LinearLayout(this);
+        wg1.setOrientation(LinearLayout.HORIZONTAL);
+        wg1.addView(prefCheck(prefs, "Секунды", Prefs.KEY_SHOW_SECONDS, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg1.addView(prefCheck(prefs, "Батарея", Prefs.KEY_W_BATTERY, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg1.addView(prefCheck(prefs, "ОЗУ", Prefs.KEY_W_RAM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wCard.addView(wg1);
+
+        LinearLayout wg2 = new LinearLayout(this);
+        wg2.setOrientation(LinearLayout.HORIZONTAL);
+        wg2.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg2.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg2.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wCard.addView(wg2);
+
+        wCard.addView(sectionSub("Цвет акцента"));
+        wCard.addView(buildAccentRow(prefs));
+        contentHost.addView(wCard, cardLp());
+
+        // Category chips
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setPadding(0, 10, 0, 8);
+        String[] cats = new String[]{"ALL", "Apple", "Google", "Минимал", "Ретро", "HUD"};
+        String[] labels = new String[]{"Все", "Apple", "Google", "Минимал", "Ретро", "HUD"};
+        for (int i = 0; i < cats.length; i++) {
+            final String cat = cats[i];
+            boolean act = cat.equals(selectedCat);
+            Button cb = pillBtn(labels[i], act ? 0xFFF8FAFC : 0xFF161D2C, act ? 0xFF0A0E17 : 0xFF94A3B8, 12.5f);
+            cb.setPadding(14, 7, 14, 7);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = 7;
             cb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    prefs.edit().putInt(Prefs.KEY_ACCENT, idx).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                    selectedCat = cat;
+                    renderCurrentTab();
+                }
+            });
+            chips.addView(cb, lp);
+        }
+        contentHost.addView(chips);
+
+        // 3-column live watchface grid
+        final int activeFace = prefs.getInt(Prefs.KEY_FACE, 0);
+        final List<Integer> enabled = Prefs.getEnabledFaces(this);
+        LinearLayout row = null;
+        int col = 0;
+        for (int i = 0; i < Prefs.FACE_COUNT; i++) {
+            if (!"ALL".equals(selectedCat) && !Prefs.FACE_CATEGORIES[i].equals(selectedCat)) continue;
+            final int id = i;
+            if (col % 3 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = 10;
+                contentHost.addView(row, rlp);
+            }
+            boolean isActive = (id == activeFace);
+            final boolean inCarousel = enabled.contains(id);
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFF131926);
+            bg.setCornerRadius(14f);
+            bg.setStroke(isActive ? 3 : 1, isActive ? 0xFF38BDF8 : 0xFF263147);
+            card.setBackground(bg);
+            card.setPadding(8, 8, 8, 8);
+
+            ClockCanvasView thumb = new ClockCanvasView(this);
+            thumb.isStoreThumb = true;
+            thumb.forcedFaceId = id;
+            card.addView(thumb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 118));
+
+            TextView name = labelTv(Prefs.FACE_NAMES[id], 13f, 0xFFF1F5F9);
+            name.setPadding(4, 6, 4, 2);
+            card.addView(name);
+
+            LinearLayout btns = new LinearLayout(this);
+            btns.setOrientation(LinearLayout.HORIZONTAL);
+            Button applyBtn = pillBtn(isActive ? "Активен" : "Выбрать",
+                    isActive ? 0xFFF8FAFC : 0xFF2563EB, isActive ? 0xFF0A0E17 : 0xFFFFFFFF, 12f);
+            applyBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    prefs.edit().putInt(Prefs.KEY_FACE, id).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                    List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
+                    if (!cur.contains(id)) {
+                        cur.add(id);
+                        Prefs.setEnabledFaces(SettingsActivity.this, cur);
+                    }
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    toast("Установлен: " + Prefs.FACE_NAMES[id]);
                     finish();
                 }
             });
-            colorRow.addView(cb, lp);
+            btns.addView(applyBtn, new LinearLayout.LayoutParams(0, 38, 1.1f));
+
+            Button toggleBtn = pillBtn(inCarousel ? "✓ В ленте" : "+ Лента",
+                    0xFF1F2A3E, inCarousel ? 0xFF34D399 : 0xFF94A3B8, 11f);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, 38, 0.9f);
+            tlp.leftMargin = 6;
+            toggleBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
+                    if (cur.contains(id)) {
+                        if (cur.size() > 1) cur.remove(Integer.valueOf(id));
+                    } else {
+                        cur.add(id);
+                    }
+                    Prefs.setEnabledFaces(SettingsActivity.this, cur);
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    renderCurrentTab();
+                }
+            });
+            btns.addView(toggleBtn, tlp);
+            card.addView(btns);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            clp.rightMargin = (col % 3 < 2) ? 10 : 0;
+            row.addView(card, clp);
+            col++;
         }
-        root.addView(colorRow);
+        while (row != null && col % 3 != 0) {
+            View spacer = new View(this);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
+            slp.rightMargin = (col % 3 < 2) ? 10 : 0;
+            row.addView(spacer, slp);
+            col++;
+        }
+    }
 
-        // --- SECTION: WIDGETS ---
-        root.addView(sectionTitle("ВИДЖЕТЫ"));
-        root.addView(prefCheck(prefs, "Секунды", Prefs.KEY_SHOW_SECONDS, true));
-        root.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true));
-        root.addView(prefCheck(prefs, "Батарея и температура", Prefs.KEY_W_BATTERY, true));
-        root.addView(prefCheck(prefs, "Свободная ОЗУ", Prefs.KEY_W_RAM, true));
-        root.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true));
-        root.addView(prefCheck(prefs, "Версия / OTA", Prefs.KEY_W_OTA, true));
+    // ==================== TAB 2: БУДИЛЬНИКИ И СВОИ ЗВОНКИ ====================
+    private void buildAlarmsTab() {
+        final List<AlarmItem> alarms = Prefs.getAlarms(this);
 
-        // --- SECTION: OTA ---
-        root.addView(sectionTitle("ОБНОВЛЕНИЯ (GITHUB TLS 1.3)"));
-        TextView verTv = new TextView(this);
-        verTv.setText("Версия: v" + OtaUpdater.getLocalVersionName(this) + " (build " + OtaUpdater.getLocalVersionCode(this) + ")");
-        verTv.setTextSize(16f);
-        verTv.setTextColor(0xFFCBD5E1);
-        root.addView(verTv);
+        LinearLayout headerCard = makeCard();
+        LinearLayout hr = new LinearLayout(this);
+        hr.setOrientation(LinearLayout.HORIZONTAL);
+        hr.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = cardTitle("Будильники (" + alarms.size() + ")");
+        hr.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button addBtn = pillBtn("+ Добавить", 0xFF2563EB, 0xFFFFFFFF, 13f);
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showAlarmEditorDialog(null); }
+        });
+        hr.addView(addBtn);
+        headerCard.addView(hr);
 
-        final Switch autoOtaSw = makeSwitch("Автоматическая проверка и тихое обновление (6ч)", prefs.getBoolean(Prefs.KEY_OTA_AUTO, true));
-        autoOtaSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
-                prefs.edit().putBoolean(Prefs.KEY_OTA_AUTO, on).commit();
-                AlarmHelper.scheduleOtaCheck(SettingsActivity.this);
+        if (alarms.isEmpty()) {
+            headerCard.addView(labelTv("Нет будильников. Нажмите «+ Добавить».", 14f, 0xFF94A3B8));
+        } else {
+            for (final AlarmItem a : alarms) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(a.enabled ? 0xFF192234 : 0xFF111622);
+                bg.setCornerRadius(14f);
+                bg.setStroke(1, a.enabled ? 0xFF334466 : 0xFF1E293B);
+                row.setBackground(bg);
+                row.setPadding(16, 10, 14, 10);
+
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                TextView timeTv = labelTv(a.getTimeString(), 28f, a.enabled ? 0xFFF8FAFC : 0xFF64748B);
+                timeTv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                info.addView(timeTv);
+                info.addView(labelTv(a.label + " · " + a.getDaysSummary(), 13f, a.enabled ? 0xFFCBD5E1 : 0xFF64748B));
+                info.addView(labelTv("♪ " + Prefs.getRingtoneDisplayName(this, a.ringtoneId)
+                        + (a.sunrise ? " • Рассвет" : "")
+                        + (a.vibrate ? " • Вибро" : "")
+                        + " • +" + a.snoozeMin + "м", 11.5f, 0xFF60A5FA));
+                info.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { showAlarmEditorDialog(a); }
+                });
+                row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button ringBtn = pillBtn("▶", 0xFF243047, 0xFFF8FAFC, 13f);
+                ringBtn.setPadding(14, 8, 14, 8);
+                ringBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        Intent ring = new Intent(SettingsActivity.this, AlarmRingActivity.class);
+                        ring.putExtra("alarm_label", a.label);
+                        ring.putExtra("alarm_ringtone_id", a.ringtoneId);
+                        ring.putExtra("alarm_sunrise", a.sunrise);
+                        ring.putExtra("alarm_vibrate", a.vibrate);
+                        ring.putExtra("alarm_snooze_min", a.snoozeMin);
+                        startActivity(ring);
+                    }
+                });
+                LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rblp.rightMargin = 10;
+                row.addView(ringBtn, rblp);
+
+                Switch sw = new Switch(this);
+                sw.setChecked(a.enabled);
+                sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                        a.enabled = on;
+                        Prefs.setAlarmsInternal(SettingsActivity.this, alarms);
+                        AlarmHelper.scheduleAlarm(SettingsActivity.this);
+                        Prefs.markConfigDirty(SettingsActivity.this);
+                        renderCurrentTab();
+                    }
+                });
+                row.addView(sw);
+
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rowLp.topMargin = 8;
+                headerCard.addView(row, rowLp);
+            }
+        }
+        contentHost.addView(headerCard, cardLp());
+
+        // Custom ringtones section
+        LinearLayout rtCard = makeCard();
+        LinearLayout rhr = new LinearLayout(this);
+        rhr.setOrientation(LinearLayout.HORIZONTAL);
+        rhr.setGravity(Gravity.CENTER_VERTICAL);
+        rhr.addView(cardTitle("Свои звонки"), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button uploadBtn = pillBtn("+ Загрузить с телефона", 0xFF0EA5E9, 0xFF05131E, 12.5f);
+        uploadBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickLocalAudioFile(); }
+        });
+        rhr.addView(uploadBtn);
+        rtCard.addView(rhr);
+
+        JSONArray rts = Prefs.getRingtonesJson(this);
+        if (rts.length() == 0) {
+            rtCard.addView(labelTv("Загрузите MP3/WAV/OGG на сайте afteryester.ru/services/clock или нажмите кнопку выше.", 12.5f, 0xFF94A3B8));
+        } else {
+            for (int i = 0; i < rts.length(); i++) {
+                JSONObject j = rts.optJSONObject(i);
+                if (j == null) continue;
+                final String rtId = j.optString("id");
+                final String rtName = j.optString("name", rtId);
+                final File local = SiteSync.findLocalRingtoneFile(this, rtId);
+                boolean playing = rtId.equals(previewRtId);
+
+                LinearLayout rRow = new LinearLayout(this);
+                rRow.setOrientation(LinearLayout.HORIZONTAL);
+                rRow.setGravity(Gravity.CENTER_VERTICAL);
+                rRow.setPadding(0, 6, 0, 6);
+                rRow.addView(labelTv("♪ " + rtName + (local != null ? "  ✓" : "  (загрузка...)"), 13.5f,
+                        local != null ? 0xFFE2E8F0 : 0xFF94A3B8), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                Button playBtn = pillBtn(playing ? "■ Стоп" : "▶ Слушать", 0xFF1E293B, 0xFFF8FAFC, 12f);
+                playBtn.setEnabled(local != null);
+                playBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { togglePreview(rtId, local); }
+                });
+                rRow.addView(playBtn);
+                rtCard.addView(rRow);
+            }
+        }
+        contentHost.addView(rtCard, cardLp());
+    }
+
+    private void showAlarmEditorDialog(final AlarmItem existing) {
+        final AlarmItem item = existing != null ? AlarmItem.fromJson(existing.toJson()) : new AlarmItem();
+        if (existing == null) {
+            item.enabled = true;
+            for (int d = 1; d <= 5; d++) item.days.add(d);
+        }
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(24, 14, 24, 14);
+        sv.addView(body);
+
+        final Button timeBtn = pillBtn(item.getTimeString() + "  (изменить время)", 0xFF2563EB, 0xFFFFFFFF, 18f);
+        timeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new TimePickerDialog(SettingsActivity.this, new TimePickerDialog.OnTimeSetListener() {
+                    @Override public void onTimeSet(TimePicker view, int h, int m) {
+                        item.hour = h; item.minute = m;
+                        timeBtn.setText(item.getTimeString() + "  (изменить время)");
+                    }
+                }, item.hour, item.minute, true).show();
             }
         });
-        root.addView(autoOtaSw);
+        body.addView(timeBtn);
 
-        otaStatusTv = new TextView(this);
-        otaStatusTv.setText("Статус: " + prefs.getString(Prefs.KEY_OTA_LAST_STATUS, "Ещё не проверялось"));
-        otaStatusTv.setTextSize(15f);
-        otaStatusTv.setTextColor(0xFF93C5FD);
-        otaStatusTv.setPadding(0, 6, 0, 10);
-        root.addView(otaStatusTv);
+        final EditText labelEt = new EditText(this);
+        labelEt.setHint("Название (например: Работа)");
+        labelEt.setText(item.label);
+        labelEt.setTextColor(Color.WHITE);
+        labelEt.setHintTextColor(0xFF64748B);
+        body.addView(labelEt);
+
+        body.addView(sectionSub("Дни повтора"));
+        final String[] dn = new String[]{"Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"};
+        final Button[] dayBtns = new Button[7];
+        LinearLayout daysRow = new LinearLayout(this);
+        daysRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 7; i++) {
+            final int d = i + 1;
+            final Button db = pillBtn(dn[i], item.days.contains(d) ? 0xFF2563EB : 0xFF1E293B, 0xFFFFFFFF, 12f);
+            dayBtns[i] = db;
+            db.setPadding(6, 8, 6, 8);
+            db.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (item.days.contains(d)) item.days.remove(Integer.valueOf(d));
+                    else item.days.add(d);
+                    Collections.sort(item.days);
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(item.days.contains(d) ? 0xFF2563EB : 0xFF1E293B);
+                    bg.setCornerRadius(999f);
+                    db.setBackground(bg);
+                }
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            dlp.rightMargin = (i < 6) ? 4 : 0;
+            daysRow.addView(db, dlp);
+        }
+        body.addView(daysRow);
+
+        // Ringtone picker button
+        final Button rtBtn = pillBtn("Мелодия: " + Prefs.getRingtoneDisplayName(this, item.ringtoneId), 0xFF1E293B, 0xFFF8FAFC, 13f);
+        rtBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                JSONArray rts = Prefs.getRingtonesJson(SettingsActivity.this);
+                final List<String> ids = new ArrayList<String>();
+                final List<String> names = new ArrayList<String>();
+                ids.add("default"); names.add("Стандартный сигнал Android");
+                for (int i = 0; i < rts.length(); i++) {
+                    JSONObject j = rts.optJSONObject(i);
+                    if (j != null) {
+                        ids.add(j.optString("id"));
+                        names.add(j.optString("name", j.optString("id")));
+                    }
+                }
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Выберите мелодию")
+                        .setItems(names.toArray(new String[0]), new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                item.ringtoneId = ids.get(which);
+                                rtBtn.setText("Мелодия: " + names.get(which));
+                            }
+                        }).show();
+            }
+        });
+        LinearLayout.LayoutParams rtlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        rtlp.topMargin = 10;
+        body.addView(rtBtn, rtlp);
+
+        final CheckBox sunriseCb = new CheckBox(this);
+        sunriseCb.setText("Плавный рассвет (рост яркости и громкости)");
+        sunriseCb.setTextColor(Color.WHITE);
+        sunriseCb.setChecked(item.sunrise);
+        body.addView(sunriseCb);
+
+        final CheckBox vibCb = new CheckBox(this);
+        vibCb.setText("Вибрация");
+        vibCb.setTextColor(Color.WHITE);
+        vibCb.setChecked(item.vibrate);
+        body.addView(vibCb);
+
+        AlertDialog.Builder ab = new AlertDialog.Builder(this)
+                .setTitle(existing != null ? "Изменить будильник" : "Новый будильник")
+                .setView(sv)
+                .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dialog, int which) {
+                        String lbl = labelEt.getText().toString().trim();
+                        item.label = lbl.length() > 0 ? lbl : "Будильник";
+                        item.sunrise = sunriseCb.isChecked();
+                        item.vibrate = vibCb.isChecked();
+                        item.enabled = true;
+
+                        List<AlarmItem> list = Prefs.getAlarms(SettingsActivity.this);
+                        if (existing != null) {
+                            for (int i = 0; i < list.size(); i++) {
+                                if (existing.id.equals(list.get(i).id)) {
+                                    list.set(i, item);
+                                    break;
+                                }
+                            }
+                        } else {
+                            list.add(item);
+                        }
+                        Prefs.setAlarmsInternal(SettingsActivity.this, list);
+                        AlarmHelper.scheduleAlarm(SettingsActivity.this);
+                        Prefs.markConfigDirty(SettingsActivity.this);
+                        toast("Будильник сохранён");
+                        renderCurrentTab();
+                    }
+                })
+                .setNegativeButton("Отмена", null);
+
+        if (existing != null) {
+            ab.setNeutralButton("Удалить", new DialogInterface.OnClickListener() {
+                @Override public void onClick(DialogInterface dialog, int which) {
+                    List<AlarmItem> list = Prefs.getAlarms(SettingsActivity.this);
+                    for (int i = list.size() - 1; i >= 0; i--) {
+                        if (existing.id.equals(list.get(i).id)) list.remove(i);
+                    }
+                    Prefs.setAlarmsInternal(SettingsActivity.this, list);
+                    AlarmHelper.scheduleAlarm(SettingsActivity.this);
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    toast("Удалено");
+                    renderCurrentTab();
+                }
+            });
+        }
+        ab.show();
+    }
+
+    // ==================== TAB 3: НАСТРОЙКИ, АВТОЗАПУСК, OTA, ТЕСТЫ ====================
+    private void buildSettingsTab() {
+        final SharedPreferences prefs = Prefs.get(this);
+
+        // Site pairing card
+        LinearLayout pairCard = makeCard();
+        pairCard.addView(cardTitle("Связь с afteryester.ru"));
+        String curTok = prefs.getString(Prefs.KEY_SITE_TOKEN, null);
+        siteStatusTv = labelTv("Статус: " + (curTok != null ? "Подключено (" + prefs.getString(Prefs.KEY_SITE_STATUS, "Онлайн") + ")" : "Не привязано"),
+                14f, curTok != null ? 0xFF34D399 : 0xFFCBD5E1);
+        pairCard.addView(siteStatusTv);
+        pairCodeTv = labelTv("", 30f, 0xFF38BDF8);
+        pairCodeTv.setVisibility(View.GONE);
+        pairCard.addView(pairCodeTv);
+
+        pairBtn = pillBtn(curTok != null ? "Переподключить по коду" : "Подключить сайт (код)", 0xFF38BDF8, 0xFF07131E, 13f);
+        pairBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { requestPairCode(); }
+        });
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pblp.topMargin = 8;
+        pairCard.addView(pairBtn, pblp);
+        contentHost.addView(pairCard, cardLp());
+
+        // Auto-start & OTA card
+        LinearLayout otaCard = makeCard();
+        otaCard.addView(cardTitle("Автозапуск и обновления (GitHub TLS 1.3)"));
+        otaCard.addView(labelTv("Версия: v" + OtaUpdater.getLocalVersionName(this) + " (build " + OtaUpdater.getLocalVersionCode(this) + ") • ID: " + Prefs.getDeviceId(this), 13f, 0xFF94A3B8));
+
+        final Switch bootSw = makeSwitch("Автозапуск при перезагрузке телефона", prefs.getBoolean(Prefs.KEY_AUTO_START_BOOT, true));
+        bootSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_AUTO_START_BOOT, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        otaCard.addView(bootSw);
+
+        final Switch chkSw = makeSwitch("Автопоиск обновлений", Prefs.isOtaAutoCheck(this));
+        chkSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_OTA_AUTO_CHECK, on).putBoolean(Prefs.KEY_OTA_AUTO, on).commit();
+                AlarmHelper.scheduleOtaCheck(SettingsActivity.this);
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        otaCard.addView(chkSw);
+
+        final Switch updSw = makeSwitch("Автообновление (тихая установка APK)", Prefs.isOtaAutoUpdate(this));
+        updSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_OTA_AUTO_UPDATE, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        otaCard.addView(updSw);
+
+        otaCard.addView(sectionSub("Интервал автопоиска"));
+        LinearLayout ivRow = new LinearLayout(this);
+        ivRow.setOrientation(LinearLayout.HORIZONTAL);
+        int curIv = prefs.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 6);
+        int[] ivs = new int[]{1, 3, 6, 12, 24};
+        for (int i = 0; i < ivs.length; i++) {
+            final int h = ivs[i];
+            boolean act = (h == curIv);
+            Button ib = pillBtn(h + "ч", act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 12f);
+            ib.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    prefs.edit().putInt(Prefs.KEY_OTA_INTERVAL_HOURS, h).commit();
+                    AlarmHelper.scheduleOtaCheck(SettingsActivity.this);
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    renderCurrentTab();
+                }
+            });
+            ivRow.addView(ib, rowBtnLp(i < ivs.length - 1 ? 6 : 0));
+        }
+        otaCard.addView(ivRow);
+
+        otaStatusTv = labelTv("Статус: " + prefs.getString(Prefs.KEY_OTA_LAST_STATUS, "Готово к проверке"), 13.5f, 0xFF93C5FD);
+        otaStatusTv.setPadding(0, 10, 0, 8);
+        otaCard.addView(otaStatusTv);
 
         LinearLayout otaBtns = new LinearLayout(this);
         otaBtns.setOrientation(LinearLayout.HORIZONTAL);
-        otaCheckBtn = makeBtn("Проверить обновления", 0xFF38BDF8, 0xFF07131E);
+        otaCheckBtn = pillBtn("Проверить сейчас", 0xFF38BDF8, 0xFF07131E, 13f);
         otaCheckBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { runManualOtaCheck(); }
         });
-        otaBtns.addView(otaCheckBtn);
+        otaBtns.addView(otaCheckBtn, rowBtnLp(8));
 
-        otaInstallBtn = makeBtn("Установить", 0xFF34D399, 0xFF052E16);
-        otaInstallBtn.setVisibility(View.GONE);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ip.leftMargin = 12;
+        otaInstallBtn = pillBtn("Установить", 0xFF34D399, 0xFF052E16, 13f);
+        otaInstallBtn.setVisibility(pendingUpdate != null ? View.VISIBLE : View.GONE);
         otaInstallBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { if (pendingUpdate != null) runManualOtaInstall(pendingUpdate); }
         });
-        otaBtns.addView(otaInstallBtn, ip);
-        root.addView(otaBtns);
+        otaBtns.addView(otaInstallBtn, rowBtnLp(0));
+        otaCard.addView(otaBtns);
+        contentHost.addView(otaCard, cardLp());
 
-        // --- SECTION: SYSTEM ---
-        root.addView(sectionTitle("СИСТЕМА"));
-        Button wifiBtn = makeBtn("Настройки Wi-Fi / Android", 0xFF334155, 0xFFFFFFFF);
-        wifiBtn.setOnClickListener(new View.OnClickListener() {
+        // Tests & System
+        LinearLayout sysCard = makeCard();
+        sysCard.addView(cardTitle("Тесты и система"));
+        LinearLayout sysRow = new LinearLayout(this);
+        sysRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button testRing = pillBtn("Тест звонка", 0xFF2563EB, 0xFFFFFFFF, 13f);
+        testRing.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS));
+                startActivity(new Intent(SettingsActivity.this, AlarmRingActivity.class));
             }
         });
-        root.addView(wifiBtn);
+        sysRow.addView(testRing, rowBtnLp(8));
 
-        setContentView(scroll);
+        Button wifiBtn = pillBtn("Настройки Wi-Fi", 0xFF334155, 0xFFFFFFFF, 13f);
+        wifiBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)); }
+                catch (Exception e) { toast("Системные настройки недоступны"); }
+            }
+        });
+        sysRow.addView(wifiBtn, rowBtnLp(0));
+        sysCard.addView(sysRow);
+        contentHost.addView(sysCard, cardLp());
     }
 
+    // ==================== Shared UI Rows ====================
+    private View buildAccentRow(final SharedPreferences prefs) {
+        LinearLayout colorRow = new LinearLayout(this);
+        colorRow.setOrientation(LinearLayout.HORIZONTAL);
+        int cur = prefs.getInt(Prefs.KEY_ACCENT, 1);
+        for (int i = 0; i < Prefs.ACCENT_COLORS.length; i++) {
+            final int idx = i;
+            Button cb = pillBtn((i == cur ? "● " : "") + Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14, 12f);
+            cb.setPadding(6, 8, 6, 8);
+            cb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    prefs.edit().putInt(Prefs.KEY_ACCENT, idx).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    renderCurrentTab();
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.rightMargin = (i < Prefs.ACCENT_COLORS.length - 1) ? 6 : 0;
+            colorRow.addView(cb, lp);
+        }
+        return colorRow;
+    }
+
+    private View buildColonModeRow(final SharedPreferences prefs) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        String cur = Prefs.getColonMode(this);
+        String[][] modes = new String[][] {
+                {"gentle", "Плавные"},
+                {"classic", "Медленно (1с)"},
+                {"solid", "Всегда горят"}
+        };
+        for (int i = 0; i < modes.length; i++) {
+            final String mode = modes[i][0];
+            boolean act = mode.equals(cur);
+            Button b = pillBtn(modes[i][1], act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 12f);
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    prefs.edit().putString(Prefs.KEY_COLON_MODE, mode).commit();
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    renderCurrentTab();
+                }
+            });
+            row.addView(b, rowBtnLp(i < modes.length - 1 ? 6 : 0));
+        }
+        return row;
+    }
+
+    // ==================== Audio Upload & Preview ====================
+    private void pickLocalAudioFile() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("audio/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(intent, "Выберите мелодию"), REQ_PICK_AUDIO);
+        } catch (Exception e) {
+            toast("Нет файлового менеджера. Загрузите через сайт.");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PICK_AUDIO && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            final Uri uri = data.getData();
+            toast("Загружаю мелодию...");
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        String name = queryDisplayName(uri);
+                        String mime = getContentResolver().getType(uri);
+                        InputStream is = getContentResolver().openInputStream(uri);
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = is.read(buf)) != -1) {
+                            bos.write(buf, 0, n);
+                            if (bos.size() > 15 * 1024 * 1024) throw new Exception("Файл > 15 МБ");
+                        }
+                        is.close();
+                        SiteSync.uploadLocalRingtone(SettingsActivity.this, name, bos.toByteArray(), mime);
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                toast("Мелодия загружена и синхронизирована!");
+                                renderCurrentTab();
+                            }
+                        });
+                    } catch (final Exception e) {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() { toast("Ошибка: " + e.getMessage()); }
+                        });
+                    }
+                }
+            }).start();
+        }
+    }
+
+    private String queryDisplayName(Uri uri) {
+        String name = "ringtone.mp3";
+        try {
+            Cursor c = getContentResolver().query(uri, null, null, null, null);
+            if (c != null) {
+                if (c.moveToFirst()) {
+                    int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (idx >= 0) name = c.getString(idx);
+                }
+                c.close();
+            }
+        } catch (Exception ignored) {}
+        return name;
+    }
+
+    private void stopPreview() {
+        if (previewPlayer != null) {
+            try { previewPlayer.stop(); } catch (Exception ignored) {}
+            try { previewPlayer.release(); } catch (Exception ignored) {}
+            previewPlayer = null;
+        }
+        previewRtId = null;
+    }
+
+    private void togglePreview(String rtId, File f) {
+        if (rtId.equals(previewRtId)) {
+            stopPreview();
+            renderCurrentTab();
+            return;
+        }
+        stopPreview();
+        if (f == null || !f.exists()) return;
+        try {
+            previewPlayer = new MediaPlayer();
+            previewPlayer.setAudioStreamType(AudioManager.STREAM_ALARM);
+            previewPlayer.setDataSource(f.getAbsolutePath());
+            previewPlayer.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer mp) {
+                    stopPreview();
+                    runOnUiThread(new Runnable() { @Override public void run() { renderCurrentTab(); } });
+                }
+            });
+            previewPlayer.prepare();
+            previewPlayer.start();
+            previewRtId = rtId;
+            renderCurrentTab();
+        } catch (Exception e) {
+            stopPreview();
+            toast("Не удалось воспроизвести");
+        }
+    }
+
+    // ==================== Pairing & OTA ====================
     private void requestPairCode() {
-        pairBtn.setEnabled(false);
-        pairCodeTv.setVisibility(View.VISIBLE);
-        pairCodeTv.setTextColor(0xFF93C5FD);
-        pairCodeTv.setText("Генерирую код...");
+        if (pairBtn != null) pairBtn.setEnabled(false);
+        if (pairCodeTv != null) {
+            pairCodeTv.setVisibility(View.VISIBLE);
+            pairCodeTv.setTextColor(0xFF93C5FD);
+            pairCodeTv.setTextSize(18f);
+            pairCodeTv.setText("Генерирую код...");
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
                     final String code = SiteSync.generateAndRegisterCode(SettingsActivity.this);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            pairCodeTv.setTextColor(0xFF38BDF8);
-                            pairCodeTv.setText("КОД:  " + code.substring(0, 3) + " " + code.substring(3));
-                            siteStatusTv.setText("Введите код на afteryester.ru/services/clock");
-                            pairBtn.setEnabled(true);
+                            if (pairCodeTv != null) {
+                                pairCodeTv.setTextColor(0xFF38BDF8);
+                                pairCodeTv.setTextSize(30f);
+                                pairCodeTv.setText("КОД:  " + code.substring(0, 3) + " " + code.substring(3));
+                            }
+                            if (siteStatusTv != null) siteStatusTv.setText("Введите код на afteryester.ru/services/clock");
+                            if (pairBtn != null) pairBtn.setEnabled(true);
                             pollingPair = true;
                             handler.postDelayed(pollPairTick, 2500L);
                         }
@@ -269,10 +1090,12 @@ public class SettingsActivity extends Activity {
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            pairCodeTv.setTextColor(0xFFEF4444);
-                            pairCodeTv.setText("Ошибка: " + e.getMessage());
-                            pairCodeTv.setTextSize(16f);
-                            pairBtn.setEnabled(true);
+                            if (pairCodeTv != null) {
+                                pairCodeTv.setTextColor(0xFFEF4444);
+                                pairCodeTv.setTextSize(14f);
+                                pairCodeTv.setText("Ошибка: " + e.getMessage());
+                            }
+                            if (pairBtn != null) pairBtn.setEnabled(true);
                         }
                     });
                 }
@@ -281,30 +1104,32 @@ public class SettingsActivity extends Activity {
     }
 
     private void runManualOtaCheck() {
-        otaCheckBtn.setEnabled(false);
-        otaInstallBtn.setVisibility(View.GONE);
+        if (otaCheckBtn != null) otaCheckBtn.setEnabled(false);
+        if (otaInstallBtn != null) otaInstallBtn.setVisibility(View.GONE);
         pendingUpdate = null;
         new Thread(new Runnable() {
             @Override public void run() {
                 OtaUpdater.checkForUpdate(SettingsActivity.this, new OtaUpdater.Callback() {
                     @Override public void onStatus(final String msg) {
-                        runOnUiThread(new Runnable() { @Override public void run() { otaStatusTv.setText("Статус: " + msg); } });
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() { if (otaStatusTv != null) otaStatusTv.setText("Статус: " + msg); }
+                        });
                     }
                     @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
                                 pendingUpdate = info;
-                                otaStatusTv.setText("Доступно v" + info.versionName + " (" + info.source + ") — " + info.notes);
-                                otaInstallBtn.setVisibility(View.VISIBLE);
-                                otaCheckBtn.setEnabled(true);
+                                if (otaStatusTv != null) otaStatusTv.setText("Доступно v" + info.versionName + " — " + info.notes);
+                                if (otaInstallBtn != null) otaInstallBtn.setVisibility(View.VISIBLE);
+                                if (otaCheckBtn != null) otaCheckBtn.setEnabled(true);
                             }
                         });
                     }
                     @Override public void onDone(boolean updated, final String msg) {
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                otaStatusTv.setText("Статус: " + msg);
-                                otaCheckBtn.setEnabled(true);
+                                if (otaStatusTv != null) otaStatusTv.setText("Статус: " + msg);
+                                if (otaCheckBtn != null) otaCheckBtn.setEnabled(true);
                             }
                         });
                     }
@@ -314,21 +1139,23 @@ public class SettingsActivity extends Activity {
     }
 
     private void runManualOtaInstall(final OtaUpdater.UpdateInfo info) {
-        otaInstallBtn.setEnabled(false);
-        otaCheckBtn.setEnabled(false);
+        if (otaInstallBtn != null) otaInstallBtn.setEnabled(false);
+        if (otaCheckBtn != null) otaCheckBtn.setEnabled(false);
         new Thread(new Runnable() {
             @Override public void run() {
                 OtaUpdater.downloadAndInstall(SettingsActivity.this, info, new OtaUpdater.Callback() {
                     @Override public void onStatus(final String msg) {
-                        runOnUiThread(new Runnable() { @Override public void run() { otaStatusTv.setText("Статус: " + msg); } });
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() { if (otaStatusTv != null) otaStatusTv.setText("Статус: " + msg); }
+                        });
                     }
                     @Override public void onUpdateAvailable(OtaUpdater.UpdateInfo i) {}
                     @Override public void onDone(boolean updated, final String msg) {
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                otaStatusTv.setText("Статус: " + msg);
-                                otaInstallBtn.setEnabled(true);
-                                otaCheckBtn.setEnabled(true);
+                                if (otaStatusTv != null) otaStatusTv.setText("Статус: " + msg);
+                                if (otaInstallBtn != null) otaInstallBtn.setEnabled(true);
+                                if (otaCheckBtn != null) otaCheckBtn.setEnabled(true);
                             }
                         });
                     }
@@ -337,26 +1164,113 @@ public class SettingsActivity extends Activity {
         }).start();
     }
 
+    // ==================== Lifecycle ====================
+    @Override
+    protected void onResume() {
+        super.onResume();
+        sActive = this;
+        handler.postDelayed(liveSyncTick, 1500L);
+    }
+
+    @Override
+    protected void onPause() {
+        if (sActive == this) sActive = null;
+        handler.removeCallbacks(liveSyncTick);
+        stopPreview();
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
         pollingPair = false;
         handler.removeCallbacks(pollPairTick);
+        stopPreview();
         super.onDestroy();
     }
 
-    private TextView sectionTitle(String text) {
+    // ==================== Tiny Style Helpers ====================
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private LinearLayout makeCard() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF131926);
+        bg.setCornerRadius(16f);
+        bg.setStroke(1, 0xFF232E44);
+        l.setBackground(bg);
+        l.setPadding(18, 14, 18, 14);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams cardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = 10;
+        return lp;
+    }
+
+    private LinearLayout statTile(String lbl, String val, int valColor) {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF131926);
+        bg.setCornerRadius(14f);
+        bg.setStroke(1, 0xFF232E44);
+        l.setBackground(bg);
+        l.setPadding(14, 10, 14, 10);
+        l.addView(labelTv(lbl, 10.5f, 0xFF64748B));
+        TextView v = labelTv(val, 16f, valColor);
+        v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        l.addView(v);
+        return l;
+    }
+
+    private LinearLayout.LayoutParams tileLp(int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = rightMargin;
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams rowBtnLp(int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.rightMargin = rightMargin;
+        return lp;
+    }
+
+    private TextView cardTitle(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(13f);
-        tv.setTextColor(0xFF38BDF8);
-        tv.setPadding(0, 22, 0, 8);
+        tv.setTextSize(16f);
+        tv.setTextColor(0xFFF8FAFC);
+        tv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        tv.setPadding(0, 0, 0, 6);
+        return tv;
+    }
+
+    private TextView sectionSub(String text) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(12f);
+        tv.setTextColor(0xFF60A5FA);
+        tv.setPadding(0, 10, 0, 6);
+        return tv;
+    }
+
+    private TextView labelTv(String text, float sp, int col) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(sp);
+        tv.setTextColor(col);
         return tv;
     }
 
     private Switch makeSwitch(String text, boolean checked) {
         Switch sw = new Switch(this);
         sw.setText(text);
-        sw.setTextSize(16f);
+        sw.setTextSize(14.5f);
         sw.setTextColor(Color.WHITE);
         sw.setChecked(checked);
         sw.setPadding(0, 6, 0, 6);
@@ -366,27 +1280,29 @@ public class SettingsActivity extends Activity {
     private CheckBox prefCheck(final SharedPreferences prefs, String text, final String key, boolean defVal) {
         CheckBox cb = new CheckBox(this);
         cb.setText(text);
-        cb.setTextSize(15f);
+        cb.setTextSize(13.5f);
         cb.setTextColor(0xFFE2E8F0);
         cb.setChecked(prefs.getBoolean(key, defVal));
         cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) {
                 prefs.edit().putBoolean(key, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
             }
         });
         return cb;
     }
 
-    private Button makeBtn(String text, int bg, int fg) {
+    private Button pillBtn(String text, int bg, int fg, float sp) {
         Button b = new Button(this);
         b.setText(text);
+        b.setTextSize(sp);
         b.setTextColor(fg);
         b.setAllCaps(false);
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
-        d.setCornerRadius(10f);
+        d.setCornerRadius(999f);
         b.setBackground(d);
-        b.setPadding(20, 12, 20, 12);
+        b.setPadding(16, 8, 16, 8);
         return b;
     }
 }

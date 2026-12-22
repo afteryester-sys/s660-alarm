@@ -33,13 +33,15 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.1.0";
+    public String otaBadge = "v1.2.0";
 
     // Overlays
     public String toastBanner = null;
     public long toastUntilMs = 0L;
     public float brightnessHudAlpha = 0f;
     public int brightnessHudPct = 70;
+    public float menuHintAlpha = 1f;
+    public float menuPullOffsetY = 0f;
 
     // Smooth swipe / carousel state (driven by MainActivity)
     public float swipeOffsetX = 0f;
@@ -141,7 +143,24 @@ public class ClockCanvasView extends View {
     }
 
     private int aCol(int col, int alpha) {
-        return Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col));
+        return Color.argb(Math.max(0, Math.min(255, alpha)), Color.red(col), Color.green(col), Color.blue(col));
+    }
+
+    /**
+     * Calm colon blink alpha (0..1) controlled by user setting "colon_mode":
+     * - "gentle": slow 2.4s smooth cosine breathing (default)
+     * - "classic": slow 2.0s cycle (1s lit, 1s dim)
+     * - "solid": always on
+     */
+    private float computeColonAlpha(SharedPreferences prefs) {
+        String mode = prefs.getString(Prefs.KEY_COLON_MODE, "gentle");
+        if ("solid".equals(mode)) return 1.0f;
+        long nowMs = System.currentTimeMillis();
+        if ("classic".equals(mode)) {
+            return ((nowMs / 1000L) % 2L == 0L) ? 1.0f : 0.08f;
+        }
+        double phase = (nowMs % 2400L) / 2400.0;
+        return 0.28f + 0.72f * (float) (0.5 + 0.5 * Math.cos(phase * Math.PI * 2.0));
     }
 
     private void updateClockStrings() {
@@ -265,8 +284,9 @@ public class ClockCanvasView extends View {
         pTextBold.setColor(0xFFF5F5F7);
         c.drawText(mStr, w * 0.725f, cy + h * 0.19f, pTextBold);
 
-        // Subtle animated divider line
-        float pulse = 0.25f + 0.75f * (float) Math.pow(Math.sin(Math.PI * (ms / 1000f)), 2);
+        // Subtle slow breathing divider line (3.2s calm cycle)
+        double divPhase = (System.currentTimeMillis() % 3200L) / 3200.0;
+        float pulse = 0.25f + 0.55f * (float) (0.5 + 0.5 * Math.cos(divPhase * Math.PI * 2.0));
         pFill.setColor(aCol(accent, (int) (pulse * 120)));
         c.drawRect(w * 0.5f - 1.5f, h * 0.24f, w * 0.5f + 1.5f, h * 0.76f, pFill);
 
@@ -544,12 +564,13 @@ public class ClockCanvasView extends View {
         float totalW = (5 * 4 + 3 + 4 * 1.4f) * cell;
         float startX = (w - totalW) * 0.5f;
         float startY = (h - 7 * cell) * 0.48f;
-        boolean colonOn = ms < 500;
+        float cAlpha = computeColonAlpha(prefs);
+        int colonColor = aCol(0xFFD71921, Math.round(32 + 223 * cAlpha));
 
         float x = startX;
         drawDotGlyph(c, d0, x, startY, cell, 0xFFF2F2F2); x += 6.2f * cell;
         drawDotGlyph(c, d1, x, startY, cell, 0xFFF2F2F2); x += 6.0f * cell;
-        drawDotGlyph(c, 10, x, startY, cell, colonOn ? 0xFFD71921 : 0xFF1A1A1A); x += 3.8f * cell;
+        drawDotGlyph(c, 10, x, startY, cell, colonColor); x += 3.8f * cell;
         drawDotGlyph(c, d2, x, startY, cell, 0xFFF2F2F2); x += 6.2f * cell;
         drawDotGlyph(c, d3, x, startY, cell, 0xFFF2F2F2);
 
@@ -559,7 +580,7 @@ public class ClockCanvasView extends View {
         pMono.setColor(0xFF7D7D82);
         c.drawText(dateShort, w * 0.06f, h * 0.11f, pMono);
 
-        pFill.setColor(aCol(0xFFD71921, colonOn ? 255 : 90));
+        pFill.setColor(aCol(0xFFD71921, Math.round(55 + 200 * cAlpha)));
         c.drawCircle(w * 0.92f, h * 0.095f, h * 0.015f, pFill);
         pMono.setTextAlign(Paint.Align.RIGHT);
         c.drawText(sStr, w * 0.89f, h * 0.11f, pMono);
@@ -848,10 +869,19 @@ public class ClockCanvasView extends View {
         pText.setColor(0xFF6B1414);
         c.drawText(dateUpper, w * 0.5f + dx, h * 0.24f + dy, pText);
 
-        pTextThin.setTextAlign(Paint.Align.CENTER);
         pTextThin.setTextSize(h * 0.42f);
+        float cAlpha = computeColonAlpha(prefs);
+        float midX = w * 0.5f + dx;
+        float midY = h * 0.62f + dy;
+        float gapHalf = h * 0.055f;
         pTextThin.setColor(0xFFDC2626);
-        c.drawText(hStr + (ms < 500 ? ":" : " ") + mStr, w * 0.5f + dx, h * 0.62f + dy, pTextThin);
+        pTextThin.setTextAlign(Paint.Align.RIGHT);
+        c.drawText(hStr, midX - gapHalf, midY, pTextThin);
+        pTextThin.setTextAlign(Paint.Align.LEFT);
+        c.drawText(mStr, midX + gapHalf, midY, pTextThin);
+        pTextThin.setTextAlign(Paint.Align.CENTER);
+        pTextThin.setColor(aCol(0xFFDC2626, Math.round(255 * cAlpha)));
+        c.drawText(":", midX, midY - h * 0.025f, pTextThin);
 
         pText.setTextSize(h * 0.038f);
         pText.setColor(0xFF7F1D1D);
@@ -932,11 +962,33 @@ public class ClockCanvasView extends View {
     }
 
     private void drawTopEdgeHints(Canvas c, int w, int h, int accent, boolean night, SharedPreferences prefs) {
-        // Subtle corner menu/store buttons (tap zones in MainActivity)
-        pText.setTextSize(15f);
-        pText.setTextAlign(Paint.Align.CENTER);
-        pText.setColor(aCol(0xFFFFFFFF, night ? 45 : 95));
-        c.drawText("СТОР  •  МЕНЮ", w * 0.5f, h - 6f, pText);
+        // Sleek iOS-style bottom grab handle pill (tap OR swipe up to open 4-tab Menu)
+        float pull = Math.min(28f, Math.max(0f, menuPullOffsetY));
+        float barW = 104f;
+        float barH = 5f;
+        float barY = h - 13f - pull * 0.65f;
+        int handleA = night ? 62 : Math.round(75 + 95 * Math.min(1f, menuHintAlpha));
+        rf.set((w - barW) * 0.5f, barY, (w + barW) * 0.5f, barY + barH);
+        pFill.setColor(aCol(0xFFFFFFFF, handleA));
+        c.drawRoundRect(rf, 3f, 3f, pFill);
+
+        if (menuHintAlpha > 0.04f || pull > 3f) {
+            float txtAlpha = Math.max(menuHintAlpha, Math.min(1f, pull / 20f));
+            int a = Math.round((night ? 115 : 195) * txtAlpha);
+            String hint = pull > 16f ? "▲  ОТКРЫТЬ МЕНЮ" : "▲  МЕНЮ";
+            pTextBold.setTextSize(14f);
+            pTextBold.setTextAlign(Paint.Align.CENTER);
+            float tw = pTextBold.measureText(hint) + 34f;
+            float py = h - 52f - pull * 0.7f;
+            rf.set((w - tw) * 0.5f, py, (w + tw) * 0.5f, py + 30f);
+            pFill.setColor(aCol(0xFF0F172A, Math.round(145 * txtAlpha)));
+            c.drawRoundRect(rf, 15f, 15f, pFill);
+            pStroke.setStrokeWidth(1.2f);
+            pStroke.setColor(aCol(accent, Math.round(130 * txtAlpha)));
+            c.drawRoundRect(rf, 15f, 15f, pStroke);
+            pTextBold.setColor(aCol(0xFFFFFFFF, a));
+            c.drawText(hint, w * 0.5f, py + 20f, pTextBold);
+        }
     }
 
     private void drawBrightnessHud(Canvas c, int w, int h, int accent) {

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ru.afteryester.s660alarm"
-    android:versionCode="4"
-    android:versionName="1.1.0">
+    android:versionCode="5"
+    android:versionName="1.2.0">
 
     <uses-sdk
         android:minSdkVersion="19"
@@ -15,6 +15,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
 
     <application
         android:label="S660 Clock"
@@ -28,6 +29,7 @@
             android:clearTaskOnLaunch="true"
             android:stateNotNeeded="true"
             android:screenOrientation="landscape"
+            android:showOnLockScreen="true"
             android:configChanges="orientation|keyboardHidden|screenSize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -48,6 +50,7 @@
         <activity
             android:name=".SettingsActivity"
             android:screenOrientation="landscape"
+            android:windowSoftInputMode="adjustPan"
             android:theme="@style/SettingsTheme" />
 
         <activity
@@ -61,10 +64,14 @@
 
         <receiver
             android:name=".BootReceiver"
+            android:enabled="true"
             android:exported="true">
-            <intent-filter>
+            <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="ru.afteryester.s660alarm.ACTION_ENSURE_STARTED" />
             </intent-filter>
         </receiver>
 

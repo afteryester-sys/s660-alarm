@@ -17,7 +17,9 @@ import java.net.InetAddress;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,7 +70,16 @@ public class OtaUpdater {
         }
     }
 
-    private static boolean hasModernCurl() {
+    public static void sanitizeStaleStatus(Context c) {
+        SharedPreferences p = Prefs.get(c);
+        String st = p.getString(Prefs.KEY_OTA_LAST_STATUS, "");
+        String cur = getLocalVersionName(c);
+        if (st != null && st.contains("Доступно v" + cur)) {
+            p.edit().putString(Prefs.KEY_OTA_LAST_STATUS, "Актуально v" + cur).commit();
+        }
+    }
+
+    public static boolean hasModernCurl() {
         File f = new File(CURL_BIN);
         return f.exists() && f.canExecute();
     }
@@ -78,11 +89,7 @@ public class OtaUpdater {
         return addr.getHostAddress();
     }
 
-    /**
-     * Fetches a URL into outFile using static curl 8.21 + OpenSSL 3.5.7 (TLS 1.3),
-     * manually following redirects so Android's DNS (InetAddress) resolves every hop.
-     */
-    private static void fetchToFileViaCurl(String urlStr, File outFile, int maxRedirects) throws Exception {
+    public static void downloadFileWithCurl(String urlStr, File outFile, String headerName, String headerVal, int maxRedirects) throws Exception {
         String current = urlStr;
         for (int hop = 0; hop <= maxRedirects; hop++) {
             URL u = new URL(current);
@@ -91,21 +98,26 @@ public class OtaUpdater {
             int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(proto) ? 443 : 80);
             String ip = resolveHost(host);
 
-            File hdrFile = new File(outFile.getParentFile(), "ota_hdr.tmp");
+            File hdrFile = new File(outFile.getParentFile(), outFile.getName() + ".hdr");
             if (hdrFile.exists()) hdrFile.delete();
             if (outFile.exists()) outFile.delete();
 
-            String[] cmd = new String[] {
-                    CURL_BIN, "-sS", "-k",
-                    "--connect-timeout", "12",
-                    "--max-time", "90",
-                    "-A", "S660-Alarm/1.0",
-                    "--resolve", host + ":" + port + ":" + ip,
-                    "-D", hdrFile.getAbsolutePath(),
-                    "-o", outFile.getAbsolutePath(),
-                    current
-            };
-            Process p = Runtime.getRuntime().exec(cmd);
+            List<String> cmd = new ArrayList<String>();
+            cmd.add(CURL_BIN);
+            cmd.add("-sS");
+            cmd.add("-k");
+            cmd.add("--connect-timeout"); cmd.add("12");
+            cmd.add("--max-time"); cmd.add("90");
+            cmd.add("-A"); cmd.add("S660-Alarm/1.2");
+            if (headerName != null && headerVal != null && headerName.length() > 0 && headerVal.length() > 0) {
+                cmd.add("-H"); cmd.add(headerName + ": " + headerVal);
+            }
+            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + ip);
+            cmd.add("-D"); cmd.add(hdrFile.getAbsolutePath());
+            cmd.add("-o"); cmd.add(outFile.getAbsolutePath());
+            cmd.add(current);
+
+            Process p = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
             InputStream errStream = p.getErrorStream();
             ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
             byte[] eb = new byte[1024];
@@ -113,6 +125,7 @@ public class OtaUpdater {
             while ((en = errStream.read(eb)) != -1) errBuf.write(eb, 0, en);
             int rc = p.waitFor();
             if (rc != 0) {
+                hdrFile.delete();
                 throw new Exception("curl(" + rc + "): " + new String(errBuf.toByteArray(), "UTF-8").trim());
             }
 
@@ -128,6 +141,9 @@ public class OtaUpdater {
                     loc = new URL(u, loc).toString();
                 }
                 current = loc;
+                // Don't forward custom auth header across external redirects
+                headerName = null;
+                headerVal = null;
                 continue;
             }
             if (status != 200) {
@@ -172,7 +188,7 @@ public class OtaUpdater {
         return new String(bos.toByteArray(), "UTF-8");
     }
 
-    private static String sha256File(File f) throws Exception {
+    public static String sha256File(File f) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         FileInputStream fis = new FileInputStream(f);
         byte[] buf = new byte[8192];
@@ -190,7 +206,7 @@ public class OtaUpdater {
         conn.setConnectTimeout(10_000);
         conn.setReadTimeout(25_000);
         conn.setInstanceFollowRedirects(true);
-        conn.setRequestProperty("User-Agent", "S660-Alarm/1.0");
+        conn.setRequestProperty("User-Agent", "S660-Alarm/1.2");
         if (conn instanceof HttpsURLConnection) {
             ((HttpsURLConnection) conn).setSSLSocketFactory(new Tls12SocketFactory(true));
         }
@@ -199,7 +215,7 @@ public class OtaUpdater {
 
     private static void fetchToFile(Context c, String urlStr, File outFile) throws Exception {
         if (hasModernCurl()) {
-            fetchToFileViaCurl(urlStr, outFile, 8);
+            downloadFileWithCurl(urlStr, outFile, null, null, 8);
             return;
         }
         HttpURLConnection conn = openConnection(urlStr);
@@ -301,9 +317,10 @@ public class OtaUpdater {
             }
 
             if (cb != null) cb.onStatus("Устанавливаю v" + info.versionName + "...");
+            saveStatus(c, "Обновление до v" + info.versionName + "...");
             boolean installed = installViaRoot(outFile.getAbsolutePath());
             if (installed) {
-                saveStatus(c, "Обновлено до v" + info.versionName);
+                saveStatus(c, "Установлено v" + info.versionName);
                 if (cb != null) cb.onDone(true, "Установлено v" + info.versionName);
             } else {
                 Intent intent = new Intent(Intent.ACTION_VIEW);

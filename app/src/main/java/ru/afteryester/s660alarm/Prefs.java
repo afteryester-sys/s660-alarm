@@ -2,6 +2,8 @@ package ru.afteryester.s660alarm;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -16,14 +18,19 @@ public class Prefs {
     public static final String KEY_ACCENT = "accent_index"; // 0..5
     public static final String KEY_NIGHT_MODE = "night_mode";
     public static final String KEY_BRIGHTNESS = "brightness"; // 0.04..1.0
+    public static final String KEY_COLON_MODE = "colon_mode"; // "gentle" | "classic" | "solid"
 
-    // Alarm
+    // Legacy single alarm mirror (used by watchfaces for fast zero-alloc reads)
     public static final String KEY_ALARM_ENABLED = "alarm_enabled";
     public static final String KEY_ALARM_HOUR = "alarm_hour";
     public static final String KEY_ALARM_MIN = "alarm_min";
     public static final String KEY_ALARM_SUNRISE = "alarm_sunrise";
     public static final String KEY_ALARM_VIBRATE = "alarm_vibrate";
     public static final String KEY_ALARM_SNOOZE_MIN = "alarm_snooze_min";
+
+    // Multi-alarm Apple-style list + custom ringtones metadata
+    public static final String KEY_ALARMS_JSON = "alarms_json";
+    public static final String KEY_RINGTONES_JSON = "ringtones_json";
 
     // Widgets
     public static final String KEY_W_BATTERY = "w_battery";
@@ -34,19 +41,24 @@ public class Prefs {
     public static final String KEY_W_OTA = "w_ota";
     public static final String KEY_SHOW_SECONDS = "show_seconds";
 
-    // OTA
-    public static final String KEY_OTA_AUTO = "ota_auto";
+    // System & OTA
+    public static final String KEY_AUTO_START_BOOT = "auto_start_boot";
+    public static final String KEY_OTA_AUTO = "ota_auto"; // legacy alias
+    public static final String KEY_OTA_AUTO_CHECK = "ota_auto_check";
+    public static final String KEY_OTA_AUTO_UPDATE = "ota_auto_update";
     public static final String KEY_OTA_INTERVAL_HOURS = "ota_interval_hours";
     public static final String KEY_OTA_GITHUB_URL = "ota_github_url";
     public static final String KEY_OTA_VPS_URL = "ota_vps_url";
     public static final String KEY_OTA_LAST_CHECK = "ota_last_check";
     public static final String KEY_OTA_LAST_STATUS = "ota_last_status";
 
-    // Site Sync / Pairing
+    // Site Sync / Pairing (two-way real-time)
     public static final String KEY_DEVICE_ID = "device_id";
     public static final String KEY_SITE_TOKEN = "site_token";
     public static final String KEY_SITE_BASE = "site_base_url";
     public static final String KEY_SITE_CONFIG_VER = "site_config_ver";
+    public static final String KEY_SITE_DIRTY = "site_config_dirty";
+    public static final String KEY_SITE_DIRTY_AT = "site_config_dirty_at";
     public static final String KEY_PAIR_CODE = "pair_code";
     public static final String KEY_SITE_STATUS = "site_status";
 
@@ -108,6 +120,12 @@ public class Prefs {
         return ACCENT_COLORS[idx];
     }
 
+    public static String getColonMode(Context c) {
+        String m = get(c).getString(KEY_COLON_MODE, "gentle");
+        if ("classic".equals(m) || "solid".equals(m)) return m;
+        return "gentle";
+    }
+
     public static String getDeviceId(Context c) {
         SharedPreferences p = get(c);
         String id = p.getString(KEY_DEVICE_ID, null);
@@ -146,5 +164,101 @@ public class Prefs {
             sb.append(list.get(i));
         }
         get(c).edit().putString(KEY_ENABLED_FACES, sb.toString()).commit();
+    }
+
+    public static List<AlarmItem> getAlarms(Context c) {
+        SharedPreferences p = get(c);
+        String raw = p.getString(KEY_ALARMS_JSON, null);
+        List<AlarmItem> list = new ArrayList<AlarmItem>();
+        if (raw != null && raw.trim().length() > 0) {
+            try {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    list.add(AlarmItem.fromJson(arr.getJSONObject(i)));
+                }
+                return list;
+            } catch (Exception ignored) {}
+        }
+        // Migrate legacy single alarm once
+        AlarmItem def = new AlarmItem();
+        def.id = "a_default";
+        def.enabled = p.getBoolean(KEY_ALARM_ENABLED, false);
+        def.hour = p.getInt(KEY_ALARM_HOUR, 7);
+        def.minute = p.getInt(KEY_ALARM_MIN, 30);
+        def.label = "Подъём";
+        def.sunrise = p.getBoolean(KEY_ALARM_SUNRISE, true);
+        def.vibrate = p.getBoolean(KEY_ALARM_VIBRATE, true);
+        def.snoozeMin = p.getInt(KEY_ALARM_SNOOZE_MIN, 9);
+        for (int d = 1; d <= 5; d++) def.days.add(d);
+        list.add(def);
+        setAlarmsInternal(c, list);
+        return list;
+    }
+
+    public static void setAlarmsInternal(Context c, List<AlarmItem> list) {
+        JSONArray arr = new JSONArray();
+        if (list != null) {
+            for (AlarmItem a : list) arr.put(a.toJson());
+        }
+        get(c).edit().putString(KEY_ALARMS_JSON, arr.toString()).commit();
+        syncLegacyAlarmFromList(c, list);
+    }
+
+    public static void syncLegacyAlarmFromList(Context c, List<AlarmItem> list) {
+        AlarmItem next = AlarmHelper.findNextAlarm(list, System.currentTimeMillis());
+        SharedPreferences.Editor ed = get(c).edit();
+        if (next != null) {
+            ed.putBoolean(KEY_ALARM_ENABLED, true);
+            ed.putInt(KEY_ALARM_HOUR, next.hour);
+            ed.putInt(KEY_ALARM_MIN, next.minute);
+            ed.putBoolean(KEY_ALARM_SUNRISE, next.sunrise);
+            ed.putBoolean(KEY_ALARM_VIBRATE, next.vibrate);
+            ed.putInt(KEY_ALARM_SNOOZE_MIN, next.snoozeMin);
+        } else {
+            ed.putBoolean(KEY_ALARM_ENABLED, false);
+        }
+        ed.commit();
+    }
+
+    public static JSONArray getRingtonesJson(Context c) {
+        try {
+            String raw = get(c).getString(KEY_RINGTONES_JSON, "[]");
+            return new JSONArray(raw != null ? raw : "[]");
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    public static String getRingtoneDisplayName(Context c, String id) {
+        if (id == null || id.length() == 0 || "default".equals(id)) return "Стандартный";
+        JSONArray arr = getRingtonesJson(c);
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject j = arr.optJSONObject(i);
+            if (j != null && id.equals(j.optString("id"))) {
+                return j.optString("name", id);
+            }
+        }
+        return "Стандартный";
+    }
+
+    public static boolean isOtaAutoCheck(Context c) {
+        SharedPreferences p = get(c);
+        if (p.contains(KEY_OTA_AUTO_CHECK)) return p.getBoolean(KEY_OTA_AUTO_CHECK, true);
+        return p.getBoolean(KEY_OTA_AUTO, true);
+    }
+
+    public static boolean isOtaAutoUpdate(Context c) {
+        SharedPreferences p = get(c);
+        if (p.contains(KEY_OTA_AUTO_UPDATE)) return p.getBoolean(KEY_OTA_AUTO_UPDATE, true);
+        return p.getBoolean(KEY_OTA_AUTO, true);
+    }
+
+    /** Marks local settings dirty and immediately pushes to site in background. */
+    public static void markConfigDirty(final Context c) {
+        get(c).edit()
+                .putBoolean(KEY_SITE_DIRTY, true)
+                .putLong(KEY_SITE_DIRTY_AT, System.currentTimeMillis())
+                .commit();
+        SiteSync.pushSoon(c.getApplicationContext());
     }
 }

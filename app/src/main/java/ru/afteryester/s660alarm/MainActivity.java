@@ -21,9 +21,13 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import org.json.JSONObject;
 import java.util.List;
 
 public class MainActivity extends Activity implements SensorEventListener {
+    private static volatile boolean sForeground = false;
+    public static boolean isInForeground() { return sForeground; }
+
     private ClockCanvasView clockView;
     private GestureDetector gestureDetector;
     private SensorManager sensorManager;
@@ -33,7 +37,9 @@ public class MainActivity extends Activity implements SensorEventListener {
     private float startDragBrightness = 0.72f;
     private boolean draggingVertical = false;
     private boolean draggingHorizontal = false;
+    private boolean draggingMenuPull = false;
     private float downX = 0f, downY = 0f;
+    private boolean menuOpenedThisGesture = false;
 
     // Smooth ease-out carousel settle animation
     private boolean settling = false;
@@ -61,7 +67,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private final Runnable metricsTick = new Runnable() {
         @Override public void run() {
             updateSystemMetrics();
-            handler.postDelayed(this, 4000L);
+            handler.postDelayed(this, 3500L);
         }
     };
 
@@ -86,26 +92,66 @@ public class MainActivity extends Activity implements SensorEventListener {
                                             boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
                                             applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
                                             int f = p.getInt(Prefs.KEY_FACE, 0);
-                                            showBanner(Prefs.FACE_NAMES[f]);
+                                            if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
+                                            SettingsActivity.notifyRemoteConfigUpdated();
                                         }
                                     });
                                 }
-                                @Override public void onRemoteCommand(String type) {
+                                @Override public void onRemoteCommand(final JSONObject cmd) {
+                                    final String type = cmd.optString("type", "");
                                     if ("test_alarm".equals(type)) {
                                         runOnUiThread(new Runnable() {
                                             @Override public void run() {
-                                                startActivity(new Intent(MainActivity.this, AlarmRingActivity.class));
+                                                SiteSync.handleTestAlarmCommand(MainActivity.this, cmd);
                                             }
                                         });
                                     } else if ("ota".equals(type)) {
-                                        OtaUpdater.checkAndMaybeInstall(MainActivity.this, true, null);
+                                        OtaUpdater.checkAndMaybeInstall(getApplicationContext(), true, null);
+                                    } else if ("check_ota".equals(type)) {
+                                        OtaUpdater.checkForUpdate(getApplicationContext(), new OtaUpdater.Callback() {
+                                            @Override public void onStatus(String msg) {}
+                                            @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
+                                                runOnUiThread(new Runnable() {
+                                                    @Override public void run() {
+                                                        showBanner("Доступно v" + info.versionName);
+                                                    }
+                                                });
+                                            }
+                                            @Override public void onDone(boolean updated, final String msg) {
+                                                runOnUiThread(new Runnable() {
+                                                    @Override public void run() { showBanner(msg); }
+                                                });
+                                            }
+                                        });
                                     }
                                 }
                             }
                     );
                 }
             }).start();
-            handler.postDelayed(this, 4500L);
+            handler.postDelayed(this, 2500L);
+        }
+    };
+
+    private final Runnable startupOtaCheck = new Runnable() {
+        @Override public void run() {
+            if (!Prefs.isOtaAutoCheck(MainActivity.this)) return;
+            final boolean autoInstall = Prefs.isOtaAutoUpdate(MainActivity.this);
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    OtaUpdater.checkAndMaybeInstall(getApplicationContext(), autoInstall, new OtaUpdater.Callback() {
+                        @Override public void onStatus(String msg) {}
+                        @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
+                            if (!autoInstall) {
+                                runOnUiThread(new Runnable() {
+                                    @Override public void run() { showBanner("Обновление v" + info.versionName); }
+                                });
+                            }
+                        }
+                        @Override public void onDone(boolean updated, String msg) {}
+                    });
+                }
+            }).start();
         }
     };
 
@@ -113,7 +159,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         @Override public void run() {
             if (!settling) return;
             float t = Math.min(1f, (SystemClock.uptimeMillis() - settleStartUp) / 260f);
-            float ease = 1f - (1f - t) * (1f - t) * (1f - t); // ease-out cubic
+            float ease = 1f - (1f - t) * (1f - t) * (1f - t);
             clockView.swipeOffsetX = settleFromX + (settleToX - settleFromX) * ease;
             if (t >= 1f) {
                 settling = false;
@@ -121,6 +167,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 clockView.previewAdjacentFace = -1;
                 if (pendingCommitFace >= 0) {
                     Prefs.get(MainActivity.this).edit().putInt(Prefs.KEY_FACE, pendingCommitFace).commit();
+                    Prefs.markConfigDirty(MainActivity.this);
                     showBanner(Prefs.FACE_NAMES[pendingCommitFace]);
                     pendingCommitFace = -1;
                 }
@@ -139,13 +186,29 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     };
 
+    private final Runnable menuHintFadeTick = new Runnable() {
+        @Override public void run() {
+            if (clockView.menuHintAlpha > 0f) {
+                clockView.menuHintAlpha = Math.max(0f, clockView.menuHintAlpha - 0.04f);
+                if (clockView.menuHintAlpha > 0f) handler.postDelayed(this, 40L);
+            }
+        }
+    };
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON |
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+        );
+
+        OtaUpdater.sanitizeStaleStatus(this);
 
         clockView = new ClockCanvasView(this);
         clockView.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
+        clockView.menuHintAlpha = 1f;
         setContentView(clockView);
 
         setupGestures();
@@ -155,8 +218,19 @@ public class MainActivity extends Activity implements SensorEventListener {
         AlarmHelper.scheduleAlarm(this);
         AlarmHelper.scheduleOtaCheck(this);
 
-        applyBrightness(Prefs.get(this).getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
+        SharedPreferences p = Prefs.get(this);
+        boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
+        applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
         hideSystemUI();
+
+        handler.postDelayed(menuHintFadeTick, 4500L);
+        handler.postDelayed(startupOtaCheck, 20000L);
+    }
+
+    private void openMenu(int tabIndex) {
+        Intent i = new Intent(MainActivity.this, SettingsActivity.class);
+        i.putExtra(SettingsActivity.EXTRA_INITIAL_TAB, tabIndex);
+        startActivity(i);
     }
 
     private int getAdjacentFace(int dir) {
@@ -174,25 +248,26 @@ public class MainActivity extends Activity implements SensorEventListener {
             public boolean onSingleTapConfirmed(MotionEvent e) {
                 int w = clockView.getWidth();
                 int h = clockView.getHeight();
-                if (e.getY() > h - 72f) {
-                    if (e.getX() < w * 0.5f) startActivity(new Intent(MainActivity.this, StoreActivity.class));
-                    else startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                // Bottom pill handle tap zone -> easy Menu access!
+                if (e.getY() > h - 88f) {
+                    if (e.getX() < w * 0.25f) openMenu(1); // Faces
+                    else openMenu(0); // Home
                     return true;
                 }
-                if (e.getY() < 76f) {
-                    if (e.getX() > w - 180f) {
-                        startActivity(new Intent(MainActivity.this, SettingsActivity.class));
-                        return true;
-                    }
-                    if (e.getX() < 200f) {
-                        SharedPreferences p = Prefs.get(MainActivity.this);
-                        boolean en = !p.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-                        p.edit().putBoolean(Prefs.KEY_ALARM_ENABLED, en).commit();
-                        AlarmHelper.scheduleAlarm(MainActivity.this);
-                        showBanner(en ? "Будильник включён" : "Будильник выключен");
-                        return true;
-                    }
+                // Top-right corner -> Settings/Menu
+                if (e.getY() < 80f && e.getX() > w - 180f) {
+                    openMenu(0);
+                    return true;
                 }
+                // Top-left corner -> Alarms tab
+                if (e.getY() < 80f && e.getX() < 200f) {
+                    openMenu(2);
+                    return true;
+                }
+                // Gentle tap on screen brings back the Menu pill hint briefly
+                clockView.menuHintAlpha = 1f;
+                handler.removeCallbacks(menuHintFadeTick);
+                handler.postDelayed(menuHintFadeTick, 3500L);
                 return false;
             }
 
@@ -201,6 +276,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 SharedPreferences p = Prefs.get(MainActivity.this);
                 boolean night = !p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
                 p.edit().putBoolean(Prefs.KEY_NIGHT_MODE, night).commit();
+                Prefs.markConfigDirty(MainActivity.this);
                 applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
                 showBanner(night ? "Ночной режим" : "Обычный режим");
                 return true;
@@ -208,7 +284,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
             @Override
             public void onLongPress(MotionEvent e) {
-                startActivity(new Intent(MainActivity.this, StoreActivity.class));
+                openMenu(1);
             }
         });
 
@@ -217,33 +293,54 @@ public class MainActivity extends Activity implements SensorEventListener {
             public boolean onTouch(View v, MotionEvent ev) {
                 gestureDetector.onTouchEvent(ev);
                 int w = clockView.getWidth();
-                if (w <= 0) return true;
+                int h = clockView.getHeight();
+                if (w <= 0 || h <= 0) return true;
 
-                if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                int act = ev.getAction();
+                if (act == MotionEvent.ACTION_DOWN) {
                     settling = false;
                     handler.removeCallbacks(settleTick);
                     downX = ev.getX();
                     downY = ev.getY();
                     draggingVertical = false;
                     draggingHorizontal = false;
-                    pendingCommitFace = -1;
+                    draggingMenuPull = false;
+                    menuOpenedThisGesture = false;
+                    clockView.menuPullOffsetY = 0f;
                     startDragBrightness = getWindow().getAttributes().screenBrightness;
                     if (startDragBrightness < 0f) startDragBrightness = Prefs.get(MainActivity.this).getFloat(Prefs.KEY_BRIGHTNESS, 0.72f);
-                } else if (ev.getAction() == MotionEvent.ACTION_MOVE) {
+                } else if (act == MotionEvent.ACTION_MOVE) {
                     float dx = ev.getX() - downX;
-                    float dy = downY - ev.getY();
-                    if (!draggingHorizontal && !draggingVertical) {
-                        if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dy) * 1.2f) draggingHorizontal = true;
-                        else if (Math.abs(dy) > 28f && Math.abs(dy) > Math.abs(dx) * 1.2f) draggingVertical = true;
+                    float dyUp = downY - ev.getY(); // positive when swiping UP
+                    if (!draggingHorizontal && !draggingVertical && !draggingMenuPull) {
+                        if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dyUp) * 1.25f) {
+                            draggingHorizontal = true;
+                        } else if (downY > h * 0.62f && dyUp > 20f && Math.abs(dyUp) > Math.abs(dx)) {
+                            draggingMenuPull = true;
+                        } else if (downY < h * 0.24f && (-dyUp) > 24f && Math.abs(dyUp) > Math.abs(dx)) {
+                            draggingMenuPull = true;
+                        } else if (Math.abs(dyUp) > 28f && Math.abs(dyUp) > Math.abs(dx) * 1.2f) {
+                            draggingVertical = true;
+                        }
                     }
                     if (draggingHorizontal) {
                         clockView.swipeOffsetX = dx;
                         clockView.previewAdjacentFace = getAdjacentFace(dx < 0 ? 1 : -1);
+                    } else if (draggingMenuPull) {
+                        float pull = (downY > h * 0.62f) ? dyUp : -dyUp;
+                        clockView.menuPullOffsetY = Math.max(0f, Math.min(40f, pull * 0.45f));
+                        if (!menuOpenedThisGesture && pull > 56f) {
+                            menuOpenedThisGesture = true;
+                            clockView.menuPullOffsetY = 0f;
+                            draggingMenuPull = false;
+                            openMenu(0);
+                        }
                     } else if (draggingVertical) {
-                        float delta = dy / (float) clockView.getHeight();
+                        float delta = dyUp / (float) h;
                         applyBrightness(startDragBrightness + delta, true);
                     }
-                } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                    clockView.menuPullOffsetY = 0f;
                     if (draggingHorizontal) {
                         float dx = clockView.swipeOffsetX;
                         settleFromX = dx;
@@ -259,12 +356,19 @@ public class MainActivity extends Activity implements SensorEventListener {
                         handler.post(settleTick);
                     } else if (draggingVertical) {
                         float nb = getWindow().getAttributes().screenBrightness;
-                        if (nb >= 0.04f) Prefs.get(MainActivity.this).edit().putFloat(Prefs.KEY_BRIGHTNESS, nb).commit();
+                        if (nb >= 0.04f) {
+                            Prefs.get(MainActivity.this).edit()
+                                    .putFloat(Prefs.KEY_BRIGHTNESS, nb)
+                                    .putBoolean(Prefs.KEY_NIGHT_MODE, false)
+                                    .commit();
+                            Prefs.markConfigDirty(MainActivity.this);
+                        }
                         handler.removeCallbacks(hudFadeTick);
                         handler.postDelayed(hudFadeTick, 850L);
                     }
                     draggingHorizontal = false;
                     draggingVertical = false;
+                    draggingMenuPull = false;
                 }
                 return true;
             }
@@ -284,7 +388,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     private void showBanner(String msg) {
         clockView.toastBanner = msg;
-        clockView.toastUntilMs = System.currentTimeMillis() + 1600L;
+        clockView.toastUntilMs = System.currentTimeMillis() + 1800L;
     }
 
     private void updateSystemMetrics() {
@@ -339,6 +443,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     @Override
     protected void onResume() {
         super.onResume();
+        sForeground = true;
         hideSystemUI();
         registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if (sensorManager != null && lightSensor != null) {
@@ -353,11 +458,19 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override
     protected void onPause() {
+        sForeground = false;
         handler.removeCallbacks(metricsTick);
         handler.removeCallbacks(syncTick);
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         if (sensorManager != null) sensorManager.unregisterListener(this);
         super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(startupOtaCheck);
+        handler.removeCallbacks(menuHintFadeTick);
+        super.onDestroy();
     }
 
     @Override
