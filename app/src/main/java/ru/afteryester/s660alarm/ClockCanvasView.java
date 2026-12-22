@@ -34,7 +34,7 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.2.2";
+    public String otaBadge = "v1.2.3";
 
     // Overlays
     public String toastBanner = null;
@@ -397,22 +397,34 @@ public class ClockCanvasView extends View {
         pTextBold.setTextSize(n > 0 ? h * 0.265f : h * 0.34f);
         pTextBold.setColor(0xFFF5F5F7);
         String hmText = hStr + ":" + mStr;
+        float hmW = pTextBold.measureText(hmText);
         c.drawText(hmText, w * 0.09f, timeY, pTextBold);
+        float timeRight = w * 0.09f + hmW;
 
         if (showSec) {
-            float hmW = pTextBold.measureText(hmText);
             pTextBold.setTextSize(h * 0.105f);
             pTextBold.setColor(accent);
-            c.drawText(":" + sStr, w * 0.09f + hmW + w * 0.015f, timeY, pTextBold);
+            String secText = ":" + sStr;
+            float secX = w * 0.09f + hmW + w * 0.015f;
+            c.drawText(secText, secX, timeY, pTextBold);
+            timeRight = secX + pTextBold.measureText(secText);
         }
 
-        // Right side date & optional meta + alarm inside top module
+        // Right side date & optional meta + alarm inside top module (clamped strictly right of time)
         pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setTextSize(h * 0.040f);
         pText.setColor(0xFF9CA3AF);
         String meta = dateUpper;
         if (wLight && !lightInRing) meta = meta + "  •  " + luxText();
         if (wOta) meta = meta + "  •  " + otaBadge;
+        float maxMetaW = Math.max(w * 0.18f, (w * 0.91f) - (timeRight + w * 0.025f));
+        float metaTs = fitTextSize(pText, meta, h * 0.040f, maxMetaW, h * 0.026f);
+        pText.setTextSize(metaTs);
+        if (pText.measureText(meta) > maxMetaW) {
+            meta = dateShort;
+            if (wLight && !lightInRing) meta = meta + " • " + luxText();
+            if (wOta) meta = meta + " • " + otaBadge;
+            pText.setTextSize(fitTextSize(pText, meta, h * 0.038f, maxMetaW, h * 0.024f));
+        }
         c.drawText(meta, w * 0.91f, h * 0.19f, pText);
         if (wAlarm) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
@@ -657,15 +669,17 @@ public class ClockCanvasView extends View {
     }
 
     private void drawPillTile(Canvas c, float x, float y, float pw, float ph, int bg, int fg, String val, String lbl) {
+        float minSide = Math.min(ph, pw);
         rf.set(x, y, x + pw, y + ph);
         pFill.setColor(bg);
-        c.drawRoundRect(rf, Math.min(ph, pw) * 0.28f, Math.min(ph, pw) * 0.28f, pFill);
+        c.drawRoundRect(rf, minSide * 0.28f, minSide * 0.28f, pFill);
+        float maxTextW = pw * 0.82f;
         pTextBold.setTextAlign(Paint.Align.CENTER);
-        pTextBold.setTextSize(ph * 0.30f);
+        pTextBold.setTextSize(fitTextSize(pTextBold, val, Math.min(ph * 0.30f, pw * 0.28f), maxTextW, 10f));
         pTextBold.setColor(fg);
         c.drawText(val, x + pw * 0.5f, y + ph * 0.52f, pTextBold);
         pText.setTextAlign(Paint.Align.CENTER);
-        pText.setTextSize(ph * 0.14f);
+        pText.setTextSize(fitTextSize(pText, lbl, Math.min(ph * 0.14f, pw * 0.14f), maxTextW, 8f));
         pText.setColor(aCol(fg, 190));
         c.drawText(lbl, x + pw * 0.5f, y + ph * 0.80f, pText);
     }
@@ -717,17 +731,19 @@ public class ClockCanvasView extends View {
         pTextBold.setColor(accent);
         c.drawText(showSec ? (mStr + ":" + sStr) : mStr, wx + ww * 0.5f, cy + h * 0.022f, pTextBold);
 
-        // Right column dynamically spaced widgets
+        // Right column dynamically spaced widgets (clamped right of 3 o'clock capsule)
+        float maxRightW = Math.max(w * 0.16f, (w * 0.95f) - (wx + ww + w * 0.025f));
         pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setTextSize(h * 0.040f);
         pText.setColor(0xFF9CA3AF);
         float ry = h * 0.18f;
         float step = h * 0.115f;
+        float baseTs = h * 0.040f;
+        pText.setTextSize(fitTextSize(pText, dateShort, baseTs, maxRightW, h * 0.024f));
         c.drawText(dateShort, w * 0.95f, ry, pText); ry += step;
-        if (wBat) { c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, ry, pText); ry += step; }
-        if (wRam) { c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, ry, pText); ry += step; }
-        if (wWifi) { c.drawText(wifiLabel, w * 0.95f, ry, pText); ry += step; }
-        if (wLight) { c.drawText(luxText(), w * 0.95f, ry, pText); ry += step; }
+        if (wBat) { String t = "BAT " + Math.round(smoothBat) + "%"; pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
+        if (wRam) { String t = "ОЗУ " + ramFreeMb + " МБ"; pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
+        if (wWifi) { pText.setTextSize(fitTextSize(pText, wifiLabel, baseTs, maxRightW, h * 0.024f)); c.drawText(wifiLabel, w * 0.95f, ry, pText); ry += step; }
+        if (wLight) { String t = luxText(); pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
         if (wAlarm) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
             drawAlarmLine(c, w * 0.95f, ry, h * 0.040f, alOn ? accent : 0xFF6B7280, Paint.Align.RIGHT, prefs, true);
@@ -1067,7 +1083,7 @@ public class ClockCanvasView extends View {
         if (wBat) { tmpFracs[n] = smoothBat / 100f; tmpCols[n] = 0xFF00E676; tmpLbls[n] = "BAT " + Math.round(smoothBat) + "%"; n++; }
         if (wRam) { tmpFracs[n] = smoothRamPct / 100f; tmpCols[n] = hudCol; tmpLbls[n] = "RAM " + Math.round(smoothRamPct) + "%"; n++; }
         if (wWifi) { tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = 0xFFFFB300; tmpLbls[n] = "WIFI " + Math.round(smoothWifiPct) + "%"; n++; }
-        if (wLight) { tmpFracs[n] = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f; tmpCols[n] = 0xFFFFD60A; tmpLbls[n] = "LUX " + luxText(); n++; }
+        if (wLight) { tmpFracs[n] = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f; tmpCols[n] = 0xFFFFD60A; tmpLbls[n] = lightLux >= 0f ? ("LUX " + Math.round(lightLux)) : "LUX —"; n++; }
         tmpFracs[n] = Math.min(1f, batteryTempC / 50f); tmpCols[n] = 0xFFFF3D57; tmpLbls[n] = "TMP " + Math.round(batteryTempC) + "C"; n++;
 
         float totalW = w * 0.84f, bgap = w * 0.025f;
@@ -1149,12 +1165,13 @@ public class ClockCanvasView extends View {
                 pStroke.setStrokeWidth(1.2f);
                 pStroke.setColor(0x40FFFFFF);
                 c.drawRoundRect(rf, ph * 0.32f, ph * 0.32f, pStroke);
+                float maxPillW = pw * 0.84f;
                 pText.setTextAlign(Paint.Align.CENTER);
-                pText.setTextSize(ph * 0.22f);
+                pText.setTextSize(fitTextSize(pText, tmpLbls[i], ph * 0.22f, maxPillW, 8f));
                 pText.setColor(0xBBF8FAFC);
                 c.drawText(tmpLbls[i], x + pw * 0.5f, py + ph * 0.36f, pText);
                 pTextBold.setTextAlign(Paint.Align.CENTER);
-                pTextBold.setTextSize(n >= 5 ? ph * 0.25f : ph * 0.30f);
+                pTextBold.setTextSize(fitTextSize(pTextBold, tmpVals[i], n >= 5 ? ph * 0.25f : ph * 0.30f, maxPillW, 9f));
                 pTextBold.setColor(0xFFF8FAFC);
                 c.drawText(tmpVals[i], x + pw * 0.5f, py + ph * 0.76f, pTextBold);
             }
@@ -1234,6 +1251,14 @@ public class ClockCanvasView extends View {
     }
 
     // ---- Shared Helpers ----
+    private float fitTextSize(Paint paint, String text, float maxTs, float maxW, float minTs) {
+        paint.setTextSize(maxTs);
+        if (text == null || text.length() == 0 || maxW <= 0f) return maxTs;
+        float tw = paint.measureText(text);
+        if (tw <= maxW) return maxTs;
+        return Math.max(minTs, maxTs * (maxW / tw));
+    }
+
     private String luxText() {
         return lightLux >= 0f ? Math.round(lightLux) + " lx" : "— lx";
     }

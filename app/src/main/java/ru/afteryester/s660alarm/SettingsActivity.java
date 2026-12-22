@@ -27,6 +27,7 @@ import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -162,7 +163,22 @@ public class SettingsActivity extends Activity {
                                     } else if ("ota".equals(type)) {
                                         OtaUpdater.checkAndMaybeInstall(getApplicationContext(), true, null);
                                     } else if ("check_ota".equals(type)) {
-                                        OtaUpdater.checkForUpdate(getApplicationContext(), null);
+                                        OtaUpdater.checkForUpdate(getApplicationContext(), new OtaUpdater.Callback() {
+                                            @Override public void onStatus(String msg) {}
+                                            @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
+                                                runOnUiThread(new Runnable() {
+                                                    @Override public void run() {
+                                                        pendingUpdate = info;
+                                                        renderCurrentTab();
+                                                    }
+                                                });
+                                            }
+                                            @Override public void onDone(boolean updated, String msg) {
+                                                runOnUiThread(new Runnable() {
+                                                    @Override public void run() { renderCurrentTab(); }
+                                                });
+                                            }
+                                        });
                                     }
                                 }
                             }
@@ -247,7 +263,6 @@ public class SettingsActivity extends Activity {
                         int next = dx < 0 ? Math.min(3, activeTab + 1) : Math.max(0, activeTab - 1);
                         if (next != activeTab) {
                             activeTab = next;
-                            renderTabBar();
                             renderCurrentTab();
                             contentScroll.scrollTo(0, 0);
                             return true;
@@ -323,7 +338,6 @@ public class SettingsActivity extends Activity {
             tab.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     activeTab = idx;
-                    renderTabBar();
                     renderCurrentTab();
                     contentScroll.scrollTo(0, 0);
                 }
@@ -1442,7 +1456,7 @@ public class SettingsActivity extends Activity {
                     int pct = Math.max(0, Math.min(100, WifiManager.calculateSignalLevel(rssi, 100)));
                     String ssid = wi.getSSID();
                     if (ssid != null) ssid = ssid.replace("\"", "");
-                    if (ssid == null || ssid.equals("<unknown ssid>")) ssid = "Wi-Fi";
+                    if (ssid == null || ssid.trim().length() == 0 || ssid.equals("<unknown ssid>") || ssid.equals("0x")) ssid = "Wi-Fi";
                     if (ssid.length() > 10) ssid = ssid.substring(0, 10);
                     liveWifi = ssid + " " + pct + "%";
                     SiteSync.lastWifi = liveWifi;
@@ -1498,7 +1512,7 @@ public class SettingsActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    /** Crisp Canvas vector icons for API 19 (replaces missing Roboto glyphs ⌂ ⊞ ⏰ ⚙ ←). */
+    /** Crisp Canvas vector icons for API 19 (replaces missing Roboto/emoji glyphs). */
     private static class TabIconView extends View {
         private final int type;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1608,9 +1622,14 @@ public class SettingsActivity extends Activity {
         bg.setStroke(1, 0xFF232E44);
         l.setBackground(bg);
         l.setPadding(14, 10, 14, 10);
-        l.addView(labelTv(lbl, 10.5f, 0xFF64748B));
-        TextView v = labelTv(val, 16f, valColor);
+        TextView lblTv = labelTv(lbl, 10.5f, 0xFF64748B);
+        lblTv.setSingleLine(true);
+        lblTv.setEllipsize(TextUtils.TruncateAt.END);
+        l.addView(lblTv);
+        TextView v = labelTv(val, 15.5f, valColor);
         v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
         l.addView(v);
         return l;
     }

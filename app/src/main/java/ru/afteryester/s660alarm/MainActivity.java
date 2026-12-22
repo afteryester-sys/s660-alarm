@@ -414,7 +414,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     int pct = Math.max(0, Math.min(100, WifiManager.calculateSignalLevel(rssi, 100)));
                     String ssid = wi.getSSID();
                     if (ssid != null) ssid = ssid.replace("\"", "");
-                    if (ssid == null || ssid.equals("<unknown ssid>")) ssid = "Wi-Fi";
+                    if (ssid == null || ssid.trim().length() == 0 || ssid.equals("<unknown ssid>") || ssid.equals("0x")) ssid = "Wi-Fi";
                     if (ssid.length() > 10) ssid = ssid.substring(0, 10);
                     clockView.wifiPct = pct;
                     clockView.wifiLabel = ssid + " " + pct + "%";
