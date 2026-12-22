@@ -105,11 +105,17 @@ public class ClockCanvasView extends View {
         float minSmooth = mn + secSmooth / 60f;
         float hrSmooth = (hr % 12) + minSmooth / 60f;
 
-        // Subtle ambient breathing glow behind clock
+        // Subtle ambient breathing glow behind clock (smooth radial gradient)
         if (!night && face != 3) {
             float pulse = 0.5f + 0.5f * (float) Math.sin((System.currentTimeMillis() - startMs) / 2200.0);
-            pGlow.setColor(alphaColor(accent, (int) (14 + pulse * 14)));
-            canvas.drawCircle(w * 0.5f, h * 0.43f, h * (0.36f + pulse * 0.04f), pGlow);
+            float rad = h * (0.46f + pulse * 0.05f);
+            android.graphics.RadialGradient rg = new android.graphics.RadialGradient(
+                    w * 0.5f, h * 0.44f, rad,
+                    new int[] { alphaColor(accent, (int) (36 + pulse * 18)), alphaColor(accent, 0) },
+                    null, Shader.TileMode.CLAMP);
+            pGlow.setShader(rg);
+            canvas.drawCircle(w * 0.5f, h * 0.44f, rad, pGlow);
+            pGlow.setShader(null);
         }
 
         // Draw selected watch face
@@ -161,14 +167,17 @@ public class ClockCanvasView extends View {
         pTime.setTextSize(timeSize);
         float cy = h * 0.50f;
 
-        // Soft glow layer
-        pTime.setColor(alphaColor(accent, 55));
-        canvas.drawText(hStr + "   " + mStr, w / 2f, cy + 4f, pTime);
+        // Soft aligned glow layer
+        float leftX = w / 2f - timeSize * 0.68f;
+        float rightX = w / 2f + timeSize * 0.68f;
+        pTime.setColor(alphaColor(accent, 42));
+        canvas.drawText(hStr, leftX, cy + 4f, pTime);
+        canvas.drawText(mStr, rightX, cy + 4f, pTime);
 
         // Main digits
         pTime.setColor(0xFFF8FAFC);
-        canvas.drawText(hStr, w / 2f - timeSize * 0.68f, cy, pTime);
-        canvas.drawText(mStr, w / 2f + timeSize * 0.68f, cy, pTime);
+        canvas.drawText(hStr, leftX, cy, pTime);
+        canvas.drawText(mStr, rightX, cy, pTime);
 
         // Animated colon
         pTime.setColor(alphaColor(accent, (int) (colonAlpha * 255)));
@@ -323,7 +332,7 @@ public class ClockCanvasView extends View {
         // Top-right settings label / touch target
         pMetric.setTextSize(18f);
         pMetric.setColor(alphaColor(0xFFE2E8F0, night ? 90 : 170));
-        canvas.drawText("⚙ Меню", w - 68f, 34f, pMetric);
+        canvas.drawText("Меню", w - 58f, 34f, pMetric);
 
         // Top-left night/alarm shortcut
         boolean alarmOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
