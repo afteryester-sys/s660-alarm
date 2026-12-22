@@ -97,7 +97,7 @@ public class AlarmRingActivity extends Activity {
         root.addView(labelTv);
 
         rtTv = new TextView(this);
-        rtTv.setText("♪ " + Prefs.getRingtoneDisplayName(this, ringtoneId));
+        rtTv.setText("Мелодия: " + Prefs.getRingtoneDisplayName(this, ringtoneId));
         rtTv.setTextSize(15f);
         rtTv.setTextColor(0xFF94A3B8);
         rtTv.setGravity(Gravity.CENTER);
@@ -197,7 +197,7 @@ public class AlarmRingActivity extends Activity {
         parseIntent(intent);
         if (timeTv != null) timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
         if (labelTv != null) labelTv.setText(alarmLabel);
-        if (rtTv != null) rtTv.setText("♪ " + Prefs.getRingtoneDisplayName(this, ringtoneId));
+        if (rtTv != null) rtTv.setText("Мелодия: " + Prefs.getRingtoneDisplayName(this, ringtoneId));
         if (snoozeBtn != null) snoozeBtn.setText("Отложить +" + snoozeMin + " мин");
         sRinging = true;
         startRingingNow();

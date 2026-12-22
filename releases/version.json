@@ -1,7 +1,7 @@
 {
-  "versionCode": 6,
-  "versionName": "1.2.1",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.2.1/s660-alarm.apk",
-  "sha256": "e89505299bc79c2a3e0b8111118c33ed8f174023418e1b7c7a1be9b2ee44c23c",
-  "notes": "Исправлено воспроизведение своих рингтонов на Android 4.4, onNewIntent для повторных звонков, проверка Success в root OTA, защита синхронизации от гонок, полный паритет виджетов/повторов/удаления мелодий и мобильная вёрстка сайта"
+  "versionCode": 7,
+  "versionName": "1.2.2",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.2.2/s660-alarm.apk",
+  "sha256": "678d7b388f7266b10ebf52038f621da94262e04bd586b12fc0d455e3c2801b86",
+  "notes": "Векторные Canvas-иконки в меню и на циферблатах вместо отсутствующих символов Android 4.4, живая телеметрия (ОЗУ/Wi-Fi/батарея) прямо в настройках, полный паритет всех виджетов и секунд на всех 12 циферблатах в приложении и на сайте"
 }

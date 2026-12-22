@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
@@ -33,7 +34,7 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.2.1";
+    public String otaBadge = "v1.2.2";
 
     // Overlays
     public String toastBanner = null;
@@ -81,6 +82,13 @@ public class ClockCanvasView extends View {
     private final RectF rf = new RectF();
     private final Rect srcR = new Rect();
     private final Rect dstR = new Rect();
+    private final Path tmpPath = new Path();
+    private final String[] tmpLbls = new String[6];
+    private final String[] tmpVals = new String[6];
+    private final int[] tmpCols = new int[6];
+    private final int[] tmpBgs = new int[6];
+    private final int[] tmpFgs = new int[6];
+    private final float[] tmpFracs = new float[6];
 
     // Pre-baked tiny aurora sprite (128x72) for silky 60fps on Mali-400
     private Bitmap aurora1, aurora2;
@@ -275,6 +283,14 @@ public class ClockCanvasView extends View {
     // ---- 1. Apple StandBy Duo ----
     private void drawStandByDuo(Canvas c, int w, int h, float secS, int ms, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF0A0A0C);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         float cy = h * 0.52f;
         pTextBold.setTextAlign(Paint.Align.CENTER);
         pTextBold.setTextSize(h * 0.55f);
@@ -290,14 +306,17 @@ public class ClockCanvasView extends View {
         pFill.setColor(aCol(accent, (int) (pulse * 120)));
         c.drawRect(w * 0.5f - 1.5f, h * 0.24f, w * 0.5f + 1.5f, h * 0.76f, pFill);
 
-        // Top-left Date
+        // Top-left Date (+ optional lux & ota)
         pTextBold.setTextSize(h * 0.048f);
         pTextBold.setTextAlign(Paint.Align.LEFT);
         pTextBold.setColor(accent);
-        c.drawText(dateUpper, w * 0.06f, h * 0.11f, pTextBold);
+        String topMeta = dateUpper;
+        if (wLight) topMeta = topMeta + "  •  " + luxText();
+        if (wOta) topMeta = topMeta + "  •  " + otaBadge;
+        c.drawText(topMeta, w * 0.06f, h * 0.11f, pTextBold);
 
         // Top-right Alarm pill
-        if (prefs.getBoolean(Prefs.KEY_W_ALARM, true)) {
+        if (wAlarm) {
             drawCompactAlarmPill(c, w * 0.94f, h * 0.095f, h, accent, prefs, true);
         }
 
@@ -305,20 +324,25 @@ public class ClockCanvasView extends View {
         pText.setTextSize(h * 0.038f);
         pText.setColor(0xFF9CA3AF);
         pText.setTextAlign(Paint.Align.LEFT);
-        if (prefs.getBoolean(Prefs.KEY_W_BATTERY, true)) {
-            c.drawText("ЗАРЯД " + Math.round(smoothBat) + "%" + (batteryCharging ? " ⚡" : ""), w * 0.06f, h * 0.89f, pText);
+        if (wBat) {
+            String batTxt = "ЗАРЯД " + Math.round(smoothBat) + "%";
+            c.drawText(batTxt, w * 0.06f, h * 0.89f, pText);
+            if (batteryCharging) {
+                float bw = pText.measureText(batTxt);
+                drawBoltIcon(c, w * 0.06f + bw + h * 0.025f, h * 0.876f, h * 0.036f, 0xFF34D399);
+            }
         }
         pText.setTextAlign(Paint.Align.CENTER);
-        if (prefs.getBoolean(Prefs.KEY_W_WIFI, true)) {
+        if (wWifi) {
             c.drawText(wifiLabel, w * 0.5f, h * 0.89f, pText);
         }
         pText.setTextAlign(Paint.Align.RIGHT);
-        if (prefs.getBoolean(Prefs.KEY_W_RAM, true)) {
+        if (wRam) {
             c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.94f, h * 0.89f, pText);
         }
 
         // Hairline seconds progress bar
-        if (prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true)) {
+        if (showSec) {
             pFill.setColor(0xFF1F2937);
             c.drawRect(w * 0.06f, h * 0.935f, w * 0.94f, h * 0.944f, pFill);
             pFill.setColor(accent);
@@ -329,50 +353,83 @@ public class ClockCanvasView extends View {
     // ---- 2. Apple Modular Ultra ----
     private void drawModularUltra(Canvas c, int w, int h, float secS, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF000000);
-        // Top card
-        rf.set(w * 0.05f, h * 0.06f, w * 0.95f, h * 0.45f);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        // Build bottom ring card list dynamically
+        int n = 0;
+        if (wBat) {
+            tmpFracs[n] = smoothBat / 100f; tmpCols[n] = 0xFF30D158;
+            tmpVals[n] = Math.round(smoothBat) + "%"; tmpLbls[n] = "БАТАРЕЯ"; n++;
+        }
+        if (wRam) {
+            tmpFracs[n] = smoothRamPct / 100f; tmpCols[n] = 0xFF0A84FF;
+            tmpVals[n] = Math.round(smoothRamPct) + "%"; tmpLbls[n] = "ПАМЯТЬ"; n++;
+        }
+        if (wWifi) {
+            tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = 0xFF64D2FF;
+            tmpVals[n] = wifiPct > 0 ? Math.round(smoothWifiPct) + "%" : "—"; tmpLbls[n] = "WI-FI"; n++;
+        }
+        boolean lightInRing = false;
+        if (wLight && n < 3) {
+            float lFrac = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f;
+            tmpFracs[n] = lFrac; tmpCols[n] = 0xFFFFD60A;
+            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ LX"; n++;
+            lightInRing = true;
+        }
+
+        // Top card (expands vertically if zero bottom ring cards are active)
+        float topCardBottom = n > 0 ? h * 0.45f : h * 0.90f;
+        rf.set(w * 0.05f, h * 0.06f, w * 0.95f, topCardBottom);
         pFill.setColor(0xFF121417);
         c.drawRoundRect(rf, h * 0.04f, h * 0.04f, pFill);
         pStroke.setStrokeWidth(1.5f);
         pStroke.setColor(0xFF24282E);
         c.drawRoundRect(rf, h * 0.04f, h * 0.04f, pStroke);
 
+        float timeY = n > 0 ? h * 0.34f : h * 0.56f;
         pTextBold.setTextAlign(Paint.Align.LEFT);
-        pTextBold.setTextSize(h * 0.265f);
+        pTextBold.setTextSize(n > 0 ? h * 0.265f : h * 0.34f);
         pTextBold.setColor(0xFFF5F5F7);
         String hmText = hStr + ":" + mStr;
-        c.drawText(hmText, w * 0.09f, h * 0.34f, pTextBold);
+        c.drawText(hmText, w * 0.09f, timeY, pTextBold);
 
-        if (prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true)) {
+        if (showSec) {
             float hmW = pTextBold.measureText(hmText);
             pTextBold.setTextSize(h * 0.105f);
             pTextBold.setColor(accent);
-            c.drawText(":" + sStr, w * 0.09f + hmW + w * 0.015f, h * 0.34f, pTextBold);
+            c.drawText(":" + sStr, w * 0.09f + hmW + w * 0.015f, timeY, pTextBold);
         }
 
-        // Right side date & alarm inside top module
+        // Right side date & optional meta + alarm inside top module
         pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setTextSize(h * 0.042f);
+        pText.setTextSize(h * 0.040f);
         pText.setColor(0xFF9CA3AF);
-        c.drawText(dateUpper, w * 0.91f, h * 0.19f, pText);
-        if (prefs.getBoolean(Prefs.KEY_W_ALARM, true)) {
-            pTextBold.setTextAlign(Paint.Align.RIGHT);
-            pTextBold.setTextSize(h * 0.052f);
+        String meta = dateUpper;
+        if (wLight && !lightInRing) meta = meta + "  •  " + luxText();
+        if (wOta) meta = meta + "  •  " + otaBadge;
+        c.drawText(meta, w * 0.91f, h * 0.19f, pText);
+        if (wAlarm) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-            pTextBold.setColor(alOn ? accent : 0xFF6B7280);
-            c.drawText(alOn ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл",
-                    w * 0.91f, h * 0.34f, pTextBold);
+            drawAlarmLine(c, w * 0.91f, timeY, h * 0.052f, alOn ? accent : 0xFF6B7280, Paint.Align.RIGHT, prefs, true);
         }
 
-        // Bottom 3 gauge cards
-        float cardW = w * 0.288f, gap = w * 0.018f, y0 = h * 0.49f, y1 = h * 0.93f;
-        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
-        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
-        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
-        drawRingCard(c, w * 0.05f, y0, cardW, y1 - y0, wBat ? smoothBat / 100f : 0f, 0xFF30D158, wBat ? Math.round(smoothBat) + "%" : "—", "БАТАРЕЯ");
-        drawRingCard(c, w * 0.05f + cardW + gap, y0, cardW, y1 - y0, wRam ? smoothRamPct / 100f : 0f, 0xFF0A84FF, wRam ? Math.round(smoothRamPct) + "%" : "—", "ПАМЯТЬ");
-        drawRingCard(c, w * 0.05f + (cardW + gap) * 2, y0, cardW, y1 - y0, wWifi ? smoothWifiPct / 100f : 0f, 0xFF64D2FF,
-                wWifi ? (wifiPct > 0 ? Math.round(smoothWifiPct) + "%" : "—") : "OFF", "WI-FI");
+        // Dynamic bottom gauge cards
+        if (n > 0) {
+            float totalW = w * 0.90f;
+            float gap = w * 0.018f;
+            float cardW = (totalW - gap * (n - 1)) / n;
+            float y0 = h * 0.49f, y1 = h * 0.93f;
+            for (int i = 0; i < n; i++) {
+                drawRingCard(c, w * 0.05f + i * (cardW + gap), y0, cardW, y1 - y0,
+                        tmpFracs[i], tmpCols[i], tmpVals[i], tmpLbls[i]);
+            }
+        }
     }
 
     private void drawRingCard(Canvas c, float x, float y, float cw, float ch, float frac, int col, String val, String label) {
@@ -383,7 +440,7 @@ public class ClockCanvasView extends View {
         pStroke.setColor(0xFF24282E);
         c.drawRoundRect(rf, ch * 0.12f, ch * 0.12f, pStroke);
 
-        float cx = x + cw * 0.5f, cy = y + ch * 0.44f, r = ch * 0.28f;
+        float cx = x + cw * 0.5f, cy = y + ch * 0.44f, r = Math.min(ch * 0.28f, cw * 0.28f);
         rf.set(cx - r, cy - r, cx + r, cy + r);
         pStroke.setStrokeWidth(ch * 0.055f);
         pStroke.setColor(0xFF1F242B);
@@ -405,6 +462,14 @@ public class ClockCanvasView extends View {
     // ---- 3. Apple California ----
     private void drawCalifornia(Canvas c, int w, int h, float hrS, float minS, float secS, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF0E0E10);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         float cx = w * 0.5f, cy = h * 0.5f, r = h * 0.43f;
         pFill.setColor(0xFF151518);
         c.drawCircle(cx, cy, r, pFill);
@@ -422,26 +487,41 @@ public class ClockCanvasView extends View {
         c.drawText("III", cx + r * 0.68f, cy + r * 0.07f, pSerif);
         c.drawText("IX", cx - r * 0.68f, cy + r * 0.07f, pSerif);
 
-        // Quiet side wings
+        // Quiet side wings honoring all KEY_W_* toggles
         pText.setTextSize(h * 0.04f);
         pText.setColor(0xFF9E978B);
         pText.setTextAlign(Paint.Align.LEFT);
         c.drawText(dateShort, w * 0.05f, h * 0.22f, pText);
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        pText.setColor(alOn ? 0xFFD63333 : 0xFF6B655D);
-        c.drawText(alOn ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл",
-                w * 0.05f, h * 0.80f, pText);
+        if (wLight) c.drawText(luxText(), w * 0.05f, h * 0.44f, pText);
+        if (wOta) {
+            pText.setColor(0xFF6B655D);
+            c.drawText(otaBadge, w * 0.05f, h * 0.58f, pText);
+        }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            drawAlarmLine(c, w * 0.05f, h * 0.80f, h * 0.04f, alOn ? 0xFFD63333 : 0xFF6B655D, Paint.Align.LEFT, prefs, true);
+        }
+
         pText.setTextAlign(Paint.Align.RIGHT);
         pText.setColor(0xFF9E978B);
-        c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.22f, pText);
-        c.drawText(wifiLabel, w * 0.95f, h * 0.80f, pText);
+        if (wBat) c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.22f, pText);
+        if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, h * 0.51f, pText);
+        if (wWifi) c.drawText(wifiLabel, w * 0.95f, h * 0.80f, pText);
 
-        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFF5F0E6, 0xFFF5F0E6, 0xFFD63333);
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFF5F0E6, 0xFFF5F0E6, 0xFFD63333, showSec);
     }
 
     // ---- 4. Apple Chronograph Pro ----
     private void drawChronographPro(Canvas c, int w, int h, float hrS, float minS, float secS, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF0B0D10);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         float cx = w * 0.42f, cy = h * 0.50f, r = h * 0.43f;
         pFill.setColor(0xFF13161B);
         c.drawCircle(cx, cy, r, pFill);
@@ -451,87 +531,170 @@ public class ClockCanvasView extends View {
         drawTicks(c, cx, cy, r, 0xFFE6EAF0, 0xFF5A6270, false);
 
         // Battery sub-dial
-        float bcy = cy + r * 0.42f, sr = r * 0.24f;
-        rf.set(cx - sr, bcy - sr, cx + sr, bcy + sr);
-        pStroke.setStrokeWidth(sr * 0.14f);
-        pStroke.setColor(0xFF242A33);
-        c.drawCircle(cx, bcy, sr, pStroke);
-        pStroke.setColor(0xFFFF4F17);
-        c.drawArc(rf, -90f, (smoothBat / 100f) * 360f, false, pStroke);
-        pTextBold.setTextAlign(Paint.Align.CENTER);
-        pTextBold.setTextSize(sr * 0.55f);
-        pTextBold.setColor(0xFFF2F5F9);
-        c.drawText(Math.round(smoothBat) + "", cx, bcy + sr * 0.2f, pTextBold);
+        if (wBat) {
+            float bcy = cy + r * 0.42f, sr = r * 0.24f;
+            rf.set(cx - sr, bcy - sr, cx + sr, bcy + sr);
+            pStroke.setStrokeWidth(sr * 0.14f);
+            pStroke.setColor(0xFF242A33);
+            c.drawCircle(cx, bcy, sr, pStroke);
+            pStroke.setColor(0xFFFF4F17);
+            c.drawArc(rf, -90f, (smoothBat / 100f) * 360f, false, pStroke);
+            pTextBold.setTextAlign(Paint.Align.CENTER);
+            pTextBold.setTextSize(sr * 0.55f);
+            pTextBold.setColor(0xFFF2F5F9);
+            c.drawText(Math.round(smoothBat) + "", cx, bcy + sr * 0.2f, pTextBold);
+        }
 
         // Right telemetry column
         float rx = w * 0.72f;
         pTextBold.setTextAlign(Paint.Align.LEFT);
         pTextBold.setTextSize(h * 0.048f);
         pTextBold.setColor(0xFFE6EAF0);
-        c.drawText(dateShort, rx, h * 0.22f, pTextBold);
+        c.drawText(dateShort, rx, h * 0.20f, pTextBold);
         pTextBold.setColor(0xFFFF4F17);
-        c.drawText(hStr + ":" + mStr, rx, h * 0.36f, pTextBold);
+        c.drawText(showSec ? (hStr + ":" + mStr + ":" + sStr) : (hStr + ":" + mStr), rx, h * 0.33f, pTextBold);
 
-        drawTinyBar(c, rx, h * 0.50f, w * 0.22f, h * 0.025f, smoothRamPct / 100f, 0xFF0A84FF, "ОЗУ " + Math.round(smoothRamPct) + "%");
-        drawTinyBar(c, rx, h * 0.66f, w * 0.22f, h * 0.025f, smoothWifiPct / 100f, 0xFF30D158, "WI-FI " + Math.round(smoothWifiPct) + "%");
-        pText.setTextAlign(Paint.Align.LEFT);
-        pText.setTextSize(h * 0.036f);
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        pText.setColor(alOn ? 0xFFFF4F17 : 0xFF6B7280);
-        c.drawText(alOn ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл", rx, h * 0.84f, pText);
+        float barY = h * 0.46f;
+        float barStep = h * 0.135f;
+        if (wRam) {
+            drawTinyBar(c, rx, barY, w * 0.22f, h * 0.024f, smoothRamPct / 100f, 0xFF0A84FF, "ОЗУ " + Math.round(smoothRamPct) + "%");
+            barY += barStep;
+        }
+        if (wWifi) {
+            drawTinyBar(c, rx, barY, w * 0.22f, h * 0.024f, smoothWifiPct / 100f, 0xFF30D158, "WI-FI " + Math.round(smoothWifiPct) + "%");
+            barY += barStep;
+        }
+        if (wLight) {
+            float lFrac = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f;
+            drawTinyBar(c, rx, barY, w * 0.22f, h * 0.024f, lFrac, 0xFFFFD60A, "СВЕТ " + luxText());
+        }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            drawAlarmLine(c, rx, h * 0.85f, h * 0.036f, alOn ? 0xFFFF4F17 : 0xFF6B7280, Paint.Align.LEFT, prefs, true);
+        }
+        if (wOta) {
+            pMono.setTextAlign(Paint.Align.LEFT);
+            pMono.setTextSize(h * 0.028f);
+            pMono.setColor(0xFF5A6270);
+            c.drawText(otaBadge, rx, h * 0.92f, pMono);
+        }
 
-        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFF2F5F9, 0xFFCBD5E1, 0xFFFF4F17);
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFF2F5F9, 0xFFCBD5E1, 0xFFFF4F17, showSec);
     }
 
     // ---- 5. Google Pixel Material You ----
     private void drawPixelMaterialYou(Canvas c, int w, int h, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF111318);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         pTextBold.setTextAlign(Paint.Align.CENTER);
         pTextBold.setTextSize(h * 0.44f);
         pTextBold.setColor(0xFFE3E2E6);
-        c.drawText(hStr, w * 0.26f, h * 0.46f, pTextBold);
+        c.drawText(hStr, w * 0.25f, h * 0.44f, pTextBold);
         pTextBold.setColor(accent);
-        c.drawText(mStr, w * 0.26f, h * 0.86f, pTextBold);
+        c.drawText(mStr, w * 0.25f, h * 0.84f, pTextBold);
 
-        drawPillTile(c, w * 0.50f, h * 0.14f, w * 0.205f, h * 0.33f, 0xFFD0E4FF, 0xFF003258,
-                Integer.toString(cal.get(Calendar.DAY_OF_MONTH)), "ЧИСЛО");
-        drawPillTile(c, w * 0.73f, h * 0.14f, w * 0.205f, h * 0.33f, 0xFFC2F0D8, 0xFF003923,
-                Math.round(smoothBat) + "%", batteryCharging ? "ЗАРЯДКА" : "ЗАРЯД");
-        drawPillTile(c, w * 0.50f, h * 0.52f, w * 0.205f, h * 0.33f, 0xFFE2DFF9, 0xFF211A3D,
-                ramFreeMb + "", "СВОБ. МБ");
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        drawPillTile(c, w * 0.73f, h * 0.52f, w * 0.205f, h * 0.33f, alOn ? 0xFFFFDAD6 : 0xFF1E2129, alOn ? 0xFF410002 : 0xFF9CA3AF,
-                alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "OFF", "БУДИЛЬНИК");
+        if (wOta) {
+            pText.setTextAlign(Paint.Align.LEFT);
+            pText.setTextSize(h * 0.032f);
+            pText.setColor(0xFF6B7280);
+            c.drawText(otaBadge, w * 0.05f, h * 0.08f, pText);
+        }
+        if (showSec) {
+            float secFrac = (cal.get(Calendar.SECOND) + cal.get(Calendar.MILLISECOND) / 1000f) / 60f;
+            pFill.setColor(0xFF23262F);
+            c.drawRect(w * 0.11f, h * 0.90f, w * 0.39f, h * 0.912f, pFill);
+            pFill.setColor(accent);
+            c.drawRect(w * 0.11f, h * 0.90f, w * (0.11f + 0.28f * secFrac), h * 0.912f, pFill);
+        }
+
+        // Dynamic Material You pill grid (up to 6 pills: date + enabled widgets)
+        int n = 0;
+        tmpBgs[n] = 0xFFD0E4FF; tmpFgs[n] = 0xFF003258;
+        tmpVals[n] = Integer.toString(cal.get(Calendar.DAY_OF_MONTH)); tmpLbls[n] = "ЧИСЛО"; n++;
+        if (wBat) {
+            tmpBgs[n] = 0xFFC2F0D8; tmpFgs[n] = 0xFF003923;
+            tmpVals[n] = Math.round(smoothBat) + "%"; tmpLbls[n] = batteryCharging ? "ЗАРЯДКА" : "ЗАРЯД"; n++;
+        }
+        if (wRam) {
+            tmpBgs[n] = 0xFFE2DFF9; tmpFgs[n] = 0xFF211A3D;
+            tmpVals[n] = ramFreeMb + ""; tmpLbls[n] = "СВОБ. МБ"; n++;
+        }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            tmpBgs[n] = alOn ? 0xFFFFDAD6 : 0xFF1E2129;
+            tmpFgs[n] = alOn ? 0xFF410002 : 0xFF9CA3AF;
+            tmpVals[n] = alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "OFF";
+            tmpLbls[n] = "БУДИЛЬНИК"; n++;
+        }
+        if (wWifi) {
+            tmpBgs[n] = 0xFFCCE5FF; tmpFgs[n] = 0xFF002F4F;
+            tmpVals[n] = wifiPct > 0 ? wifiPct + "%" : "—"; tmpLbls[n] = "WI-FI"; n++;
+        }
+        if (wLight) {
+            tmpBgs[n] = 0xFFFFEAB3; tmpFgs[n] = 0xFF3E2D00;
+            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ LX"; n++;
+        }
+
+        int cols = 2;
+        int rows = (n + 1) / 2;
+        float gx0 = w * 0.49f, gy0 = h * 0.12f, gw = w * 0.45f, gh = h * 0.76f;
+        float gapX = w * 0.022f, gapY = h * 0.04f;
+        float pw = (gw - gapX) / cols;
+        float ph = (gh - gapY * (rows - 1)) / Math.max(1, rows);
+        for (int i = 0; i < n; i++) {
+            int col = i % cols;
+            int row = i / cols;
+            drawPillTile(c, gx0 + col * (pw + gapX), gy0 + row * (ph + gapY), pw, ph,
+                    tmpBgs[i], tmpFgs[i], tmpVals[i], tmpLbls[i]);
+        }
     }
 
     private void drawPillTile(Canvas c, float x, float y, float pw, float ph, int bg, int fg, String val, String lbl) {
         rf.set(x, y, x + pw, y + ph);
         pFill.setColor(bg);
-        c.drawRoundRect(rf, ph * 0.26f, ph * 0.26f, pFill);
+        c.drawRoundRect(rf, Math.min(ph, pw) * 0.28f, Math.min(ph, pw) * 0.28f, pFill);
         pTextBold.setTextAlign(Paint.Align.CENTER);
         pTextBold.setTextSize(ph * 0.30f);
         pTextBold.setColor(fg);
         c.drawText(val, x + pw * 0.5f, y + ph * 0.52f, pTextBold);
         pText.setTextAlign(Paint.Align.CENTER);
-        pText.setTextSize(ph * 0.13f);
+        pText.setTextSize(ph * 0.14f);
         pText.setColor(aCol(fg, 190));
-        c.drawText(lbl, x + pw * 0.5f, y + ph * 0.79f, pText);
+        c.drawText(lbl, x + pw * 0.5f, y + ph * 0.80f, pText);
     }
 
     // ---- 6. Google Concentric ----
     private void drawGoogleConcentric(Canvas c, int w, int h, float minS, float secS, int accent, SharedPreferences prefs) {
         c.drawColor(0xFF000000);
-        float cx = w * 0.44f, cy = h * 0.50f;
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        float cx = w * 0.42f, cy = h * 0.50f;
         float r1 = h * 0.41f, r2 = h * 0.29f;
 
-        rf.set(cx - r1, cy - r1, cx + r1, cy + r1);
-        pStroke.setStrokeWidth(h * 0.025f);
-        pStroke.setColor(0xFF1A1F28);
-        c.drawCircle(cx, cy, r1, pStroke);
-        pStroke.setColor(accent);
-        c.drawArc(rf, -90f, (secS / 60f) * 360f, false, pStroke);
+        if (showSec) {
+            rf.set(cx - r1, cy - r1, cx + r1, cy + r1);
+            pStroke.setStrokeWidth(h * 0.025f);
+            pStroke.setColor(0xFF1A1F28);
+            c.drawCircle(cx, cy, r1, pStroke);
+            pStroke.setColor(accent);
+            c.drawArc(rf, -90f, (secS / 60f) * 360f, false, pStroke);
+        }
 
         rf.set(cx - r2, cy - r2, cx + r2, cy + r2);
+        pStroke.setStrokeWidth(h * 0.025f);
         pStroke.setColor(0xFF1A1F28);
         c.drawCircle(cx, cy, r2, pStroke);
         pStroke.setColor(0xFFE2E8F0);
@@ -543,7 +706,7 @@ public class ClockCanvasView extends View {
         c.drawText(hStr, cx, cy + h * 0.075f, pTextBold);
 
         // Fixed capsule indicator window at 3 o'clock
-        float wx = cx + r2 * 0.75f, wy = cy - h * 0.06f, ww = r1 * 0.65f, wh = h * 0.12f;
+        float wx = cx + r2 * 0.75f, wy = cy - h * 0.06f, ww = r1 * (showSec ? 0.65f : 0.46f), wh = h * 0.12f;
         rf.set(wx, wy, wx + ww, wy + wh);
         pFill.setColor(0xFF0C1220);
         c.drawRoundRect(rf, wh * 0.5f, wh * 0.5f, pFill);
@@ -552,23 +715,41 @@ public class ClockCanvasView extends View {
         c.drawRoundRect(rf, wh * 0.5f, wh * 0.5f, pStroke);
         pTextBold.setTextSize(h * 0.062f);
         pTextBold.setColor(accent);
-        c.drawText(mStr + ":" + sStr, wx + ww * 0.5f, cy + h * 0.022f, pTextBold);
+        c.drawText(showSec ? (mStr + ":" + sStr) : mStr, wx + ww * 0.5f, cy + h * 0.022f, pTextBold);
 
-        // Right column widgets
+        // Right column dynamically spaced widgets
         pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setTextSize(h * 0.042f);
+        pText.setTextSize(h * 0.040f);
         pText.setColor(0xFF9CA3AF);
-        c.drawText(dateShort, w * 0.95f, h * 0.20f, pText);
-        c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.42f, pText);
-        c.drawText(wifiLabel, w * 0.95f, h * 0.60f, pText);
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        pText.setColor(alOn ? accent : 0xFF6B7280);
-        c.drawText(alOn ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл", w * 0.95f, h * 0.80f, pText);
+        float ry = h * 0.18f;
+        float step = h * 0.115f;
+        c.drawText(dateShort, w * 0.95f, ry, pText); ry += step;
+        if (wBat) { c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, ry, pText); ry += step; }
+        if (wRam) { c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, ry, pText); ry += step; }
+        if (wWifi) { c.drawText(wifiLabel, w * 0.95f, ry, pText); ry += step; }
+        if (wLight) { c.drawText(luxText(), w * 0.95f, ry, pText); ry += step; }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            drawAlarmLine(c, w * 0.95f, ry, h * 0.040f, alOn ? accent : 0xFF6B7280, Paint.Align.RIGHT, prefs, true);
+        }
+        if (wOta) {
+            pText.setColor(0xFF6B7280);
+            pText.setTextSize(h * 0.032f);
+            c.drawText(otaBadge, w * 0.95f, h * 0.90f, pText);
+        }
     }
 
     // ---- 7. Nothing Dot-Matrix ----
     private void drawNothingDotMatrix(Canvas c, int w, int h, int ms, SharedPreferences prefs) {
         c.drawColor(0xFF000000);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         int d0 = hStr.charAt(0) - '0', d1 = hStr.charAt(1) - '0';
         int d2 = mStr.charAt(0) - '0', d3 = mStr.charAt(1) - '0';
         float cell = Math.min(w * 0.032f, h * 0.064f);
@@ -585,31 +766,45 @@ public class ClockCanvasView extends View {
         drawDotGlyph(c, d2, x, startY, cell, 0xFFF2F2F2); x += 6.2f * cell;
         drawDotGlyph(c, d3, x, startY, cell, 0xFFF2F2F2);
 
-        // Top red pulsing dot + date
+        // Top date + optional alarm
         pMono.setTextSize(h * 0.036f);
         pMono.setTextAlign(Paint.Align.LEFT);
         pMono.setColor(0xFF7D7D82);
-        c.drawText(dateShort, w * 0.06f, h * 0.11f, pMono);
+        String topLeft = dateShort;
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            topLeft = topLeft + "  •  " + (alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ALM OFF");
+        }
+        c.drawText(topLeft, w * 0.06f, h * 0.11f, pMono);
 
-        pFill.setColor(aCol(0xFFD71921, Math.round(55 + 200 * cAlpha)));
-        c.drawCircle(w * 0.92f, h * 0.095f, h * 0.015f, pFill);
-        pMono.setTextAlign(Paint.Align.RIGHT);
-        c.drawText(sStr, w * 0.89f, h * 0.11f, pMono);
+        // Top-right red pulsing dot + seconds (honors showSeconds)
+        if (showSec) {
+            pFill.setColor(aCol(0xFFD71921, Math.round(55 + 200 * cAlpha)));
+            c.drawCircle(w * 0.92f, h * 0.095f, h * 0.015f, pFill);
+            pMono.setTextAlign(Paint.Align.RIGHT);
+            pMono.setColor(0xFF7D7D82);
+            c.drawText(sStr, w * 0.89f, h * 0.11f, pMono);
+        }
 
         // Bottom 10-dot battery meter
-        int filled = Math.round(smoothBat / 10f);
-        for (int i = 0; i < 10; i++) {
-            pFill.setColor(i < filled ? (filled <= 2 ? 0xFFD71921 : 0xFFF2F2F2) : 0xFF1F1F1F);
-            c.drawCircle(w * 0.06f + i * h * 0.036f, h * 0.88f, h * 0.011f, pFill);
+        if (wBat) {
+            int filled = Math.round(smoothBat / 10f);
+            for (int i = 0; i < 10; i++) {
+                pFill.setColor(i < filled ? (filled <= 2 ? 0xFFD71921 : 0xFFF2F2F2) : 0xFF1F1F1F);
+                c.drawCircle(w * 0.06f + i * h * 0.036f, h * 0.88f, h * 0.011f, pFill);
+            }
+            pMono.setTextAlign(Paint.Align.LEFT);
+            pMono.setColor(0xFF7D7D82);
+            c.drawText(Math.round(smoothBat) + "%", w * 0.06f + 10.5f * h * 0.036f, h * 0.892f, pMono);
         }
-        pMono.setTextAlign(Paint.Align.LEFT);
-        pMono.setColor(0xFF7D7D82);
-        c.drawText(Math.round(smoothBat) + "%", w * 0.06f + 10.5f * h * 0.036f, h * 0.892f, pMono);
 
         pMono.setTextAlign(Paint.Align.RIGHT);
+        pMono.setColor(0xFF7D7D82);
         String rightMeta = "";
-        if (prefs.getBoolean(Prefs.KEY_W_WIFI, true)) rightMeta = wifiLabel;
-        if (prefs.getBoolean(Prefs.KEY_W_OTA, true)) rightMeta = rightMeta.length() > 0 ? (rightMeta + "  •  " + otaBadge) : otaBadge;
+        if (wRam) rightMeta = appendSep(rightMeta, ramFreeMb + " MB");
+        if (wWifi) rightMeta = appendSep(rightMeta, wifiLabel);
+        if (wLight) rightMeta = appendSep(rightMeta, luxText());
+        if (wOta) rightMeta = appendSep(rightMeta, otaBadge);
         if (rightMeta.length() > 0) c.drawText(rightMeta, w * 0.94f, h * 0.892f, pMono);
     }
 
@@ -629,6 +824,14 @@ public class ClockCanvasView extends View {
     // ---- 8. Braun Classic (Dieter Rams) ----
     private void drawBraunClassic(Canvas c, int w, int h, float hrS, float minS, float secS, SharedPreferences prefs) {
         c.drawColor(0xFF121212);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         float cx = w * 0.5f, cy = h * 0.5f, r = h * 0.43f;
         pFill.setColor(0xFF181818);
         c.drawCircle(cx, cy, r, pFill);
@@ -650,27 +853,52 @@ public class ClockCanvasView extends View {
         pStroke.setStrokeWidth(1.5f);
         pStroke.setColor(0xFF70706C);
         c.drawRoundRect(rf, 4f, 4f, pStroke);
+        pTextBold.setTextAlign(Paint.Align.CENTER);
         pTextBold.setTextSize(r * 0.12f);
         pTextBold.setColor(0xFFEAEAE6);
         c.drawText(Integer.toString(cal.get(Calendar.DAY_OF_MONTH)), cx + r * 0.53f, cy + r * 0.045f, pTextBold);
 
-        // Minimal wings
+        // Minimal wings honoring KEY_W_*
         pText.setTextSize(h * 0.036f);
         pText.setTextAlign(Paint.Align.LEFT);
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        pText.setColor(alOn ? 0xFFD93829 : 0xFF6E6E6A);
-        c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ALM OFF",
-                w * 0.06f, h * 0.51f, pText);
-        pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setColor(smoothBat < 20 ? 0xFFF2C918 : 0xFF8C8C88);
-        c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.94f, h * 0.51f, pText);
+        if (wOta) {
+            pText.setColor(0xFF6E6E6A);
+            c.drawText(otaBadge, w * 0.06f, h * 0.24f, pText);
+        }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            pText.setColor(alOn ? 0xFFD93829 : 0xFF6E6E6A);
+            c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ALM OFF",
+                    w * 0.06f, h * 0.51f, pText);
+        }
+        if (wLight) {
+            pText.setColor(0xFF8C8C88);
+            c.drawText(luxText(), w * 0.06f, h * 0.78f, pText);
+        }
 
-        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFEAEAE6, 0xFFEAEAE6, 0xFFF2C918);
+        pText.setTextAlign(Paint.Align.RIGHT);
+        if (wBat) {
+            pText.setColor(smoothBat < 20 ? 0xFFF2C918 : 0xFF8C8C88);
+            c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.94f, h * 0.24f, pText);
+        }
+        pText.setColor(0xFF8C8C88);
+        if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.94f, h * 0.51f, pText);
+        if (wWifi) c.drawText(wifiLabel, w * 0.94f, h * 0.78f, pText);
+
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, 0xFFEAEAE6, 0xFFEAEAE6, 0xFFF2C918, showSec);
     }
 
     // ---- 9. Retro Flip Clock (true 3D Y-axis fold animation) ----
     private void drawRetroFlip(Canvas c, int w, int h, int accent, SharedPreferences prefs, long nowUp) {
         c.drawColor(0xFF0A0A0C);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         float cardW = w * 0.39f, cardH = h * 0.70f, topY = h * 0.15f;
         drawFlipCard(c, w * 0.08f, topY, cardW, cardH, hStr, hStr, 0f);
 
@@ -684,17 +912,33 @@ public class ClockCanvasView extends View {
         pText.setTextSize(h * 0.038f);
         pText.setColor(0xFF8E8E93);
         pText.setTextAlign(Paint.Align.LEFT);
-        c.drawText(dateUpper, w * 0.08f, h * 0.095f, pText);
-        drawCompactAlarmPill(c, w * 0.92f, h * 0.08f, h, accent, prefs, false);
+        String topTxt = wOta ? (dateUpper + "  •  " + otaBadge) : dateUpper;
+        c.drawText(topTxt, w * 0.08f, h * 0.095f, pText);
+        if (wAlarm) {
+            drawCompactAlarmPill(c, w * 0.92f, h * 0.08f, h, accent, prefs, false);
+        }
 
-        pText.setTextAlign(Paint.Align.LEFT);
-        c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.08f, h * 0.925f, pText);
-        pText.setTextAlign(Paint.Align.CENTER);
-        pText.setColor(accent);
-        c.drawText(sStr + " сек", w * 0.5f, h * 0.925f, pText);
-        pText.setTextAlign(Paint.Align.RIGHT);
-        pText.setColor(0xFF8E8E93);
-        c.drawText(wifiLabel, w * 0.92f, h * 0.925f, pText);
+        String bLeft = "";
+        if (wBat) bLeft = appendSep(bLeft, "BAT " + Math.round(smoothBat) + "%");
+        if (wRam) bLeft = appendSep(bLeft, "ОЗУ " + ramFreeMb + " МБ");
+        if (bLeft.length() > 0) {
+            pText.setTextAlign(Paint.Align.LEFT);
+            pText.setColor(0xFF8E8E93);
+            c.drawText(bLeft, w * 0.08f, h * 0.925f, pText);
+        }
+        if (showSec) {
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setColor(accent);
+            c.drawText(sStr + " сек", w * 0.5f, h * 0.925f, pText);
+        }
+        String bRight = "";
+        if (wWifi) bRight = appendSep(bRight, wifiLabel);
+        if (wLight) bRight = appendSep(bRight, luxText());
+        if (bRight.length() > 0) {
+            pText.setTextAlign(Paint.Align.RIGHT);
+            pText.setColor(0xFF8E8E93);
+            c.drawText(bRight, w * 0.92f, h * 0.925f, pText);
+        }
     }
 
     private void drawFlipCard(Canvas c, float x, float y, float cw, float ch, String oldTxt, String newTxt, float t) {
@@ -763,6 +1007,13 @@ public class ClockCanvasView extends View {
     private void drawCyberHud(Canvas c, int w, int h, float secS, int accent, SharedPreferences prefs, long nowUp) {
         c.drawColor(0xFF04070B);
         int hudCol = 0xFF00E5FF;
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
 
         // Subtle animated scanline
         float scanY = ((nowUp - startUptime) % 6000L) / 6000f * h;
@@ -782,39 +1033,62 @@ public class ClockCanvasView extends View {
         pMono.setTextSize(h * 0.036f);
         pMono.setColor(0xFF4F7B88);
         pMono.setTextAlign(Paint.Align.LEFT);
-        c.drawText(dateUpper + " // S660", w * 0.08f, h * 0.12f, pMono);
-        pMono.setTextAlign(Paint.Align.RIGHT);
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        pMono.setColor(alOn ? 0xFF00E676 : 0xFF4F7B88);
-        c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) + " [ON]" : "ALM [OFF]",
-                w * 0.92f, h * 0.12f, pMono);
+        c.drawText(wOta ? (dateUpper + " // " + otaBadge) : (dateUpper + " // S660"), w * 0.08f, h * 0.12f, pMono);
+        if (wAlarm) {
+            pMono.setTextAlign(Paint.Align.RIGHT);
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            pMono.setColor(alOn ? 0xFF00E676 : 0xFF4F7B88);
+            c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) + " [ON]" : "ALM [OFF]",
+                    w * 0.92f, h * 0.12f, pMono);
+        }
 
         // Monospace time
         pMono.setTextAlign(Paint.Align.CENTER);
         pMono.setTextSize(h * 0.29f);
         pMono.setColor(0xFFE0F7FA);
-        c.drawText(hStr + ":" + mStr, w * 0.45f, h * 0.49f, pMono);
-        pMono.setTextSize(h * 0.12f);
-        pMono.setColor(hudCol);
-        c.drawText(sStr, w * 0.77f, h * 0.49f, pMono);
+        if (showSec) {
+            c.drawText(hStr + ":" + mStr, w * 0.45f, h * 0.49f, pMono);
+            pMono.setTextSize(h * 0.12f);
+            pMono.setColor(hudCol);
+            c.drawText(sStr, w * 0.77f, h * 0.49f, pMono);
+            // Hairline seconds progress bar under time
+            pFill.setColor(0x3300E5FF);
+            c.drawRect(w * 0.08f, h * 0.56f, w * 0.92f, h * 0.565f, pFill);
+            pFill.setColor(hudCol);
+            c.drawRect(w * 0.08f, h * 0.56f, w * (0.08f + 0.84f * (secS / 60f)), h * 0.565f, pFill);
+        } else {
+            c.drawText(hStr + ":" + mStr, w * 0.50f, h * 0.49f, pMono);
+            pFill.setColor(0x3300E5FF);
+            c.drawRect(w * 0.08f, h * 0.56f, w * 0.92f, h * 0.565f, pFill);
+        }
 
-        // Hairline under time
-        pFill.setColor(0x3300E5FF);
-        c.drawRect(w * 0.08f, h * 0.56f, w * 0.92f, h * 0.565f, pFill);
-        pFill.setColor(hudCol);
-        c.drawRect(w * 0.08f, h * 0.56f, w * (0.08f + 0.84f * (secS / 60f)), h * 0.565f, pFill);
+        // Dynamic telemetry bars
+        int n = 0;
+        if (wBat) { tmpFracs[n] = smoothBat / 100f; tmpCols[n] = 0xFF00E676; tmpLbls[n] = "BAT " + Math.round(smoothBat) + "%"; n++; }
+        if (wRam) { tmpFracs[n] = smoothRamPct / 100f; tmpCols[n] = hudCol; tmpLbls[n] = "RAM " + Math.round(smoothRamPct) + "%"; n++; }
+        if (wWifi) { tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = 0xFFFFB300; tmpLbls[n] = "WIFI " + Math.round(smoothWifiPct) + "%"; n++; }
+        if (wLight) { tmpFracs[n] = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f; tmpCols[n] = 0xFFFFD60A; tmpLbls[n] = "LUX " + luxText(); n++; }
+        tmpFracs[n] = Math.min(1f, batteryTempC / 50f); tmpCols[n] = 0xFFFF3D57; tmpLbls[n] = "TMP " + Math.round(batteryTempC) + "C"; n++;
 
-        // 4 telemetry bars
-        float bw = w * 0.19f, bgap = w * 0.025f, bx0 = w * 0.08f;
-        drawTinyBar(c, bx0, h * 0.70f, bw, h * 0.045f, smoothBat / 100f, 0xFF00E676, "BAT " + Math.round(smoothBat) + "%");
-        drawTinyBar(c, bx0 + bw + bgap, h * 0.70f, bw, h * 0.045f, smoothRamPct / 100f, hudCol, "RAM " + Math.round(smoothRamPct) + "%");
-        drawTinyBar(c, bx0 + (bw + bgap) * 2, h * 0.70f, bw, h * 0.045f, smoothWifiPct / 100f, 0xFFFFB300, "WIFI " + Math.round(smoothWifiPct) + "%");
-        drawTinyBar(c, bx0 + (bw + bgap) * 3, h * 0.70f, bw, h * 0.045f, Math.min(1f, batteryTempC / 50f), 0xFFFF3D57, "TMP " + Math.round(batteryTempC) + "C");
+        float totalW = w * 0.84f, bgap = w * 0.025f;
+        float bw = (totalW - bgap * (n - 1)) / n;
+        float bx0 = w * 0.08f;
+        for (int i = 0; i < n; i++) {
+            drawTinyBar(c, bx0 + i * (bw + bgap), h * 0.70f, bw, h * 0.045f, tmpFracs[i], tmpCols[i], tmpLbls[i]);
+        }
     }
 
     // ---- 11. Aurora Glass (pre-baked sprites -> silky 60fps!) ----
     private void drawAuroraGlass(Canvas c, int w, int h, int accent, SharedPreferences prefs, long nowUp) {
         c.drawColor(0xFF060A18);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         double t = (nowUp - startUptime) / 4200.0;
         if (aurora1 != null) {
             float x1 = (float) (Math.sin(t) * w * 0.22);
@@ -839,40 +1113,71 @@ public class ClockCanvasView extends View {
         pTextThin.setTextAlign(Paint.Align.CENTER);
         pTextThin.setTextSize(h * 0.36f);
         pTextThin.setColor(0xFFF8FAFC);
-        c.drawText(hStr + ":" + mStr, w * 0.5f, h * 0.56f, pTextThin);
-
-        // Frosted glass pills
-        boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        String[] labels = new String[]{"БАТАРЕЯ", "ОЗУ", "WI-FI", "БУДИЛЬНИК"};
-        String[] vals = new String[]{
-                Math.round(smoothBat) + "%",
-                ramFreeMb + " МБ",
-                wifiLabel,
-                alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "Выкл"
-        };
-        float pw = w * 0.19f, gap = w * 0.022f, px0 = (w - (4 * pw + 3 * gap)) * 0.5f, py = h * 0.72f, ph = h * 0.15f;
-        for (int i = 0; i < 4; i++) {
-            float x = px0 + i * (pw + gap);
-            rf.set(x, py, x + pw, py + ph);
-            pFill.setColor(0x22FFFFFF);
-            c.drawRoundRect(rf, ph * 0.32f, ph * 0.32f, pFill);
-            pStroke.setStrokeWidth(1.2f);
-            pStroke.setColor(0x40FFFFFF);
-            c.drawRoundRect(rf, ph * 0.32f, ph * 0.32f, pStroke);
-            pText.setTextAlign(Paint.Align.CENTER);
-            pText.setTextSize(ph * 0.22f);
+        if (showSec) {
+            String hm = hStr + ":" + mStr;
+            float hmW = pTextThin.measureText(hm);
+            c.drawText(hm, w * 0.5f - h * 0.06f, h * 0.56f, pTextThin);
+            pText.setTextAlign(Paint.Align.LEFT);
+            pText.setTextSize(h * 0.095f);
             pText.setColor(0xBBF8FAFC);
-            c.drawText(labels[i], x + pw * 0.5f, py + ph * 0.36f, pText);
-            pTextBold.setTextAlign(Paint.Align.CENTER);
-            pTextBold.setTextSize(ph * 0.30f);
-            pTextBold.setColor(0xFFF8FAFC);
-            c.drawText(vals[i], x + pw * 0.5f, py + ph * 0.76f, pTextBold);
+            c.drawText(":" + sStr, w * 0.5f - h * 0.06f + hmW * 0.5f + h * 0.01f, h * 0.55f, pText);
+        } else {
+            c.drawText(hStr + ":" + mStr, w * 0.5f, h * 0.56f, pTextThin);
+        }
+
+        // Dynamic frosted glass pills
+        int n = 0;
+        if (wBat) { tmpLbls[n] = "БАТАРЕЯ"; tmpVals[n] = Math.round(smoothBat) + "%"; n++; }
+        if (wRam) { tmpLbls[n] = "ОЗУ"; tmpVals[n] = ramFreeMb + " МБ"; n++; }
+        if (wWifi) { tmpLbls[n] = "WI-FI"; tmpVals[n] = wifiLabel; n++; }
+        if (wLight) { tmpLbls[n] = "СВЕТ"; tmpVals[n] = luxText(); n++; }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            tmpLbls[n] = "БУДИЛЬНИК";
+            tmpVals[n] = alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "Выкл";
+            n++;
+        }
+        if (n > 0) {
+            float maxArea = w * 0.88f, gap = w * 0.020f;
+            float pw = Math.min(w * 0.19f, (maxArea - gap * (n - 1)) / n);
+            float px0 = (w - (n * pw + (n - 1) * gap)) * 0.5f, py = h * 0.72f, ph = h * 0.15f;
+            for (int i = 0; i < n; i++) {
+                float x = px0 + i * (pw + gap);
+                rf.set(x, py, x + pw, py + ph);
+                pFill.setColor(0x22FFFFFF);
+                c.drawRoundRect(rf, ph * 0.32f, ph * 0.32f, pFill);
+                pStroke.setStrokeWidth(1.2f);
+                pStroke.setColor(0x40FFFFFF);
+                c.drawRoundRect(rf, ph * 0.32f, ph * 0.32f, pStroke);
+                pText.setTextAlign(Paint.Align.CENTER);
+                pText.setTextSize(ph * 0.22f);
+                pText.setColor(0xBBF8FAFC);
+                c.drawText(tmpLbls[i], x + pw * 0.5f, py + ph * 0.36f, pText);
+                pTextBold.setTextAlign(Paint.Align.CENTER);
+                pTextBold.setTextSize(n >= 5 ? ph * 0.25f : ph * 0.30f);
+                pTextBold.setColor(0xFFF8FAFC);
+                c.drawText(tmpVals[i], x + pw * 0.5f, py + ph * 0.76f, pTextBold);
+            }
+        }
+        if (wOta) {
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setTextSize(h * 0.028f);
+            pText.setColor(0x88F8FAFC);
+            c.drawText(otaBadge, w * 0.5f, h * 0.93f, pText);
         }
     }
 
     // ---- 12. Night Ember (ultra-dim OLED-safe calm red) ----
     private void drawNightEmber(Canvas c, int w, int h, int ms, SharedPreferences prefs, long nowUp) {
         c.drawColor(0xFF040000);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
         // Gentle slow anti-burn-in drift
         double t = (nowUp - startUptime) / 60000.0;
         float dx = (float) Math.sin(t) * w * 0.012f;
@@ -897,27 +1202,96 @@ public class ClockCanvasView extends View {
         pTextThin.setColor(aCol(0xFFDC2626, Math.round(255 * cAlpha)));
         c.drawText(":", midX, midY - h * 0.025f, pTextThin);
 
-        pText.setTextSize(h * 0.038f);
+        if (showSec) {
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setTextSize(h * 0.046f);
+            pText.setColor(0xFF8A1B1B);
+            c.drawText(sStr, midX, h * 0.72f + dy, pText);
+        }
+
+        pText.setTextSize(h * 0.036f);
         pText.setColor(0xFF7F1D1D);
-        pText.setTextAlign(Paint.Align.LEFT);
-        if (prefs.getBoolean(Prefs.KEY_W_ALARM, true)) {
-            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-            c.drawText(alOn ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл",
-                    w * 0.07f, h * 0.89f, pText);
+        if (wAlarm) {
+            drawAlarmLine(c, w * 0.07f, h * 0.89f, h * 0.036f, 0xFF7F1D1D, Paint.Align.LEFT, prefs, true);
         }
-        pText.setTextAlign(Paint.Align.CENTER);
-        if (prefs.getBoolean(Prefs.KEY_W_BATTERY, true)) {
-            c.drawText(Math.round(smoothBat) + "%", w * 0.5f, h * 0.89f, pText);
+        String bCenter = "";
+        if (wBat) bCenter = appendSep(bCenter, Math.round(smoothBat) + "%");
+        if (wRam) bCenter = appendSep(bCenter, ramFreeMb + " МБ");
+        if (bCenter.length() > 0) {
+            pText.setTextAlign(Paint.Align.CENTER);
+            pText.setColor(0xFF7F1D1D);
+            c.drawText(bCenter, w * 0.5f, h * 0.89f, pText);
         }
-        pText.setTextAlign(Paint.Align.RIGHT);
-        if (prefs.getBoolean(Prefs.KEY_W_LIGHT, false) && lightLux >= 0f) {
-            c.drawText(Math.round(lightLux) + " lx", w * 0.93f, h * 0.89f, pText);
-        } else if (prefs.getBoolean(Prefs.KEY_W_WIFI, true)) {
-            c.drawText(wifiPct > 0 ? "Wi-Fi" : "—", w * 0.93f, h * 0.89f, pText);
+        String bRight = "";
+        if (wWifi) bRight = appendSep(bRight, wifiPct > 0 ? "Wi-Fi" : "—");
+        if (wLight) bRight = appendSep(bRight, luxText());
+        if (wOta) bRight = appendSep(bRight, otaBadge);
+        if (bRight.length() > 0) {
+            pText.setTextAlign(Paint.Align.RIGHT);
+            pText.setColor(0xFF7F1D1D);
+            c.drawText(bRight, w * 0.93f, h * 0.89f, pText);
         }
     }
 
     // ---- Shared Helpers ----
+    private String luxText() {
+        return lightLux >= 0f ? Math.round(lightLux) + " lx" : "— lx";
+    }
+
+    private String appendSep(String base, String part) {
+        if (part == null || part.length() == 0) return base;
+        return base.length() == 0 ? part : (base + "  •  " + part);
+    }
+
+    private void drawAlarmIcon(Canvas c, float cx, float cy, float s, int col) {
+        pStroke.setColor(col);
+        pStroke.setStrokeWidth(Math.max(1.4f, s * 0.11f));
+        float r = s * 0.34f;
+        c.drawCircle(cx, cy + s * 0.04f, r, pStroke);
+        c.drawLine(cx, cy + s * 0.04f, cx, cy - r * 0.45f, pStroke);
+        c.drawLine(cx, cy + s * 0.04f, cx + r * 0.42f, cy + r * 0.25f, pStroke);
+        c.drawLine(cx - s * 0.34f, cy - s * 0.24f, cx - s * 0.18f, cy - s * 0.38f, pStroke);
+        c.drawLine(cx + s * 0.34f, cy - s * 0.24f, cx + s * 0.18f, cy - s * 0.38f, pStroke);
+    }
+
+    private void drawBoltIcon(Canvas c, float cx, float cy, float s, int col) {
+        tmpPath.reset();
+        tmpPath.moveTo(cx + s * 0.10f, cy - s * 0.45f);
+        tmpPath.lineTo(cx - s * 0.26f, cy + s * 0.06f);
+        tmpPath.lineTo(cx + s * 0.02f, cy + s * 0.06f);
+        tmpPath.lineTo(cx - s * 0.10f, cy + s * 0.45f);
+        tmpPath.lineTo(cx + s * 0.26f, cy - s * 0.06f);
+        tmpPath.lineTo(cx - s * 0.02f, cy - s * 0.06f);
+        tmpPath.close();
+        pFill.setColor(col);
+        c.drawPath(tmpPath, pFill);
+    }
+
+    private void drawAlarmLine(Canvas c, float x, float y, float textSize, int col, Paint.Align align,
+                               SharedPreferences prefs, boolean showOffRu) {
+        boolean on = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+        String txt = on
+                ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30))
+                : (showOffRu ? "Выкл" : "OFF");
+        pText.setTextSize(textSize);
+        pText.setColor(col);
+        pText.setTextAlign(align);
+        float iconS = textSize * 0.96f;
+        float gap = iconS * 0.28f;
+        float tw = pText.measureText(txt);
+        float iconCx;
+        float textX;
+        if (align == Paint.Align.RIGHT) {
+            textX = x;
+            iconCx = x - tw - gap - iconS * 0.5f;
+        } else {
+            iconCx = x + iconS * 0.5f;
+            textX = x + iconS + gap;
+        }
+        drawAlarmIcon(c, iconCx, y - textSize * 0.34f, iconS, col);
+        c.drawText(txt, textX, y, pText);
+    }
+
     private void drawTicks(Canvas c, float cx, float cy, float r, int majCol, int minCol, boolean skipCardinals) {
         for (int i = 0; i < 60; i++) {
             boolean major = (i % 5 == 0);
@@ -933,7 +1307,7 @@ public class ClockCanvasView extends View {
     }
 
     private void drawAnalogHands(Canvas c, float cx, float cy, float r, float hrS, float minS, float secS,
-                                 int hCol, int mCol, int sCol) {
+                                 int hCol, int mCol, int sCol, boolean showSec) {
         double hAng = Math.toRadians(hrS * 30 - 90);
         pStroke.setStrokeWidth(r * 0.048f);
         pStroke.setColor(hCol);
@@ -944,11 +1318,13 @@ public class ClockCanvasView extends View {
         pStroke.setColor(mCol);
         c.drawLine(cx, cy, cx + (float) Math.cos(mAng) * (r * 0.74f), cy + (float) Math.sin(mAng) * (r * 0.74f), pStroke);
 
-        double sAng = Math.toRadians(secS * 6 - 90);
-        pStroke.setStrokeWidth(r * 0.015f);
-        pStroke.setColor(sCol);
-        c.drawLine(cx - (float) Math.cos(sAng) * (r * 0.16f), cy - (float) Math.sin(sAng) * (r * 0.16f),
-                cx + (float) Math.cos(sAng) * (r * 0.85f), cy + (float) Math.sin(sAng) * (r * 0.85f), pStroke);
+        if (showSec) {
+            double sAng = Math.toRadians(secS * 6 - 90);
+            pStroke.setStrokeWidth(r * 0.015f);
+            pStroke.setColor(sCol);
+            c.drawLine(cx - (float) Math.cos(sAng) * (r * 0.16f), cy - (float) Math.sin(sAng) * (r * 0.16f),
+                    cx + (float) Math.cos(sAng) * (r * 0.85f), cy + (float) Math.sin(sAng) * (r * 0.85f), pStroke);
+        }
 
         pFill.setColor(sCol);
         c.drawCircle(cx, cy, r * 0.038f, pFill);
@@ -956,7 +1332,7 @@ public class ClockCanvasView extends View {
 
     private void drawTinyBar(Canvas c, float x, float y, float bw, float bh, float frac, int col, String label) {
         pMono.setTextAlign(Paint.Align.LEFT);
-        pMono.setTextSize(16f);
+        pMono.setTextSize(15f);
         pMono.setColor(0xFFA0C4CE);
         c.drawText(label, x, y - 10f, pMono);
         rf.set(x, y, x + bw, y + bh);
@@ -970,17 +1346,22 @@ public class ClockCanvasView extends View {
 
     private void drawCompactAlarmPill(Canvas c, float rightX, float centerY, int h, int accent, SharedPreferences prefs, boolean showBg) {
         boolean on = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-        String txt = on ? "⏰ " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "⏰ Выкл";
-        pText.setTextSize(h * 0.04f);
+        String txt = on ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "Выкл";
+        float ts = h * 0.04f;
+        pText.setTextSize(ts);
         pText.setTextAlign(Paint.Align.RIGHT);
+        float iconS = ts * 0.96f;
+        float tw = pText.measureText(txt) + iconS + iconS * 0.30f;
         if (showBg) {
-            float tw = pText.measureText(txt);
-            rf.set(rightX - tw - 26f, centerY - h * 0.033f, rightX + 4f, centerY + h * 0.033f);
+            rf.set(rightX - tw - 28f, centerY - h * 0.033f, rightX + 4f, centerY + h * 0.033f);
             pFill.setColor(0xFF17171B);
             c.drawRoundRect(rf, h * 0.033f, h * 0.033f, pFill);
         }
-        pText.setColor(on ? accent : 0xFF8E8E93);
-        c.drawText(txt, rightX - 10f, centerY + h * 0.014f, pText);
+        int col = on ? accent : 0xFF8E8E93;
+        float textRight = rightX - 10f;
+        pText.setColor(col);
+        c.drawText(txt, textRight, centerY + h * 0.014f, pText);
+        drawAlarmIcon(c, textRight - pText.measureText(txt) - iconS * 0.78f, centerY, iconS, col);
     }
 
     private void drawTopEdgeHints(Canvas c, int w, int h, int accent, boolean night, SharedPreferences prefs) {
@@ -997,10 +1378,12 @@ public class ClockCanvasView extends View {
         if (menuHintAlpha > 0.04f || pull > 3f) {
             float txtAlpha = Math.max(menuHintAlpha, Math.min(1f, pull / 20f));
             int a = Math.round((night ? 115 : 195) * txtAlpha);
-            String hint = pull > 16f ? "▲  ОТКРЫТЬ МЕНЮ" : "▲  МЕНЮ";
+            String hint = pull > 16f ? "ОТКРЫТЬ МЕНЮ" : "МЕНЮ";
             pTextBold.setTextSize(14f);
-            pTextBold.setTextAlign(Paint.Align.CENTER);
-            float tw = pTextBold.measureText(hint) + 34f;
+            pTextBold.setTextAlign(Paint.Align.LEFT);
+            float chevW = 12f;
+            float contentW = chevW + 8f + pTextBold.measureText(hint);
+            float tw = contentW + 34f;
             float py = h - 52f - pull * 0.7f;
             rf.set((w - tw) * 0.5f, py, (w + tw) * 0.5f, py + 30f);
             pFill.setColor(aCol(0xFF0F172A, Math.round(145 * txtAlpha)));
@@ -1008,8 +1391,18 @@ public class ClockCanvasView extends View {
             pStroke.setStrokeWidth(1.2f);
             pStroke.setColor(aCol(accent, Math.round(130 * txtAlpha)));
             c.drawRoundRect(rf, 15f, 15f, pStroke);
+
+            float cx0 = (w - contentW) * 0.5f;
+            pStroke.setStrokeWidth(2.0f);
+            pStroke.setColor(aCol(0xFFFFFFFF, a));
+            tmpPath.reset();
+            tmpPath.moveTo(cx0, py + 17f);
+            tmpPath.lineTo(cx0 + chevW * 0.5f, py + 11f);
+            tmpPath.lineTo(cx0 + chevW, py + 17f);
+            c.drawPath(tmpPath, pStroke);
+
             pTextBold.setColor(aCol(0xFFFFFFFF, a));
-            c.drawText(hint, w * 0.5f, py + 20f, pTextBold);
+            c.drawText(hint, cx0 + chevW + 8f, py + 20f, pTextBold);
         }
     }
 

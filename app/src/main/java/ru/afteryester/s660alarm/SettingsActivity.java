@@ -1,18 +1,29 @@
 package ru.afteryester.s660alarm;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.provider.OpenableColumns;
@@ -81,6 +92,28 @@ public class SettingsActivity extends Activity {
     private float swipeDownX = 0f, swipeDownY = 0f;
     private volatile boolean suppressTabSwipe = false;
 
+    // Live telemetry inside SettingsActivity (keeps tiles & heartbeats fresh)
+    private volatile int liveBat = SiteSync.lastBat;
+    private volatile boolean liveCharging = SiteSync.lastCharging;
+    private volatile float liveBatTemp = SiteSync.lastBatTemp;
+    private volatile int liveRamFree = SiteSync.lastRamFree;
+    private volatile int liveRamTotal = SiteSync.lastRamTotal;
+    private volatile String liveWifi = SiteSync.lastWifi;
+    private TextView tileBatLbl, tileBatVal, tileRamVal, tileWifiVal, tileSiteVal;
+
+    private final BroadcastReceiver batteryReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            parseBatteryIntent(intent);
+        }
+    };
+
+    private final Runnable metricsTick = new Runnable() {
+        @Override public void run() {
+            updateLiveMetrics();
+            handler.postDelayed(this, 2500L);
+        }
+    };
+
     private final Runnable pollPairTick = new Runnable() {
         @Override public void run() {
             if (!pollingPair) return;
@@ -104,12 +137,13 @@ public class SettingsActivity extends Activity {
 
     private final Runnable liveSyncTick = new Runnable() {
         @Override public void run() {
+            updateLiveMetrics();
             new Thread(new Runnable() {
                 @Override public void run() {
                     SiteSync.sendHeartbeat(
                             SettingsActivity.this,
-                            SiteSync.lastBat, SiteSync.lastCharging, SiteSync.lastBatTemp,
-                            SiteSync.lastRamFree, SiteSync.lastRamTotal, SiteSync.lastWifi, SiteSync.lastLux,
+                            liveBat, liveCharging, liveBatTemp,
+                            liveRamFree, liveRamTotal, liveWifi, SiteSync.lastLux,
                             new SiteSync.OnRemoteConfigListener() {
                                 @Override public void onConfigUpdated() {
                                     runOnUiThread(new Runnable() {
@@ -133,6 +167,9 @@ public class SettingsActivity extends Activity {
                                 }
                             }
                     );
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { updateTelemetryTiles(); }
+                    });
                 }
             }).start();
             handler.postDelayed(this, 3000L);
@@ -173,8 +210,23 @@ public class SettingsActivity extends Activity {
         rlp.rightMargin = 10;
         topRow.addView(railScroll, rlp);
 
-        Button closeBtn = pillBtn("← Часы", 0xFF1E293B, 0xFFF8FAFC, 13f);
-        closeBtn.setPadding(16, 10, 16, 10);
+        LinearLayout closeBtn = new LinearLayout(this);
+        closeBtn.setOrientation(LinearLayout.HORIZONTAL);
+        closeBtn.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable closeBg = new GradientDrawable();
+        closeBg.setColor(0xFF1E293B);
+        closeBg.setCornerRadius(999f);
+        closeBtn.setBackground(closeBg);
+        closeBtn.setPadding(12, 9, 16, 9);
+        closeBtn.setClickable(true);
+        closeBtn.setFocusable(true);
+        closeBtn.addView(new TabIconView(this, 4, 0xFFF8FAFC), new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView closeTv = labelTv("Часы", 13f, 0xFFF8FAFC);
+        closeTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ctlp.leftMargin = 4;
+        closeBtn.addView(closeTv, ctlp);
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -237,20 +289,38 @@ public class SettingsActivity extends Activity {
         String curVer = OtaUpdater.getLocalVersionName(this);
         boolean hasUpd = otaSt != null && otaSt.contains("Доступно v") && !otaSt.contains("Доступно v" + curVer);
         String[] labels = new String[] {
-                "⌂ Главная",
-                "⊞ Циферблаты · " + Prefs.getEnabledFaces(this).size(),
-                alarmCount > 0 ? "⏰ Будильники · " + alarmCount : "⏰ Будильники",
-                hasUpd ? "⚙ Настройки · UPD" : "⚙ Настройки · OK"
+                "Главная",
+                "Циферблаты · " + Prefs.getEnabledFaces(this).size(),
+                alarmCount > 0 ? "Будильники · " + alarmCount : "Будильники",
+                hasUpd ? "Настройки · UPD" : "Настройки · OK"
         };
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             boolean act = (i == activeTab);
-            Button b = pillBtn(labels[i], act ? 0xFFF8FAFC : 0x00000000, act ? 0xFF0F172A : 0xFF94A3B8, 13f);
-            b.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
-            b.setPadding(16, 9, 16, 9);
-            b.setMinHeight(38);
-            b.setMinimumHeight(38);
-            b.setOnClickListener(new View.OnClickListener() {
+            LinearLayout tab = new LinearLayout(this);
+            tab.setOrientation(LinearLayout.HORIZONTAL);
+            tab.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable tbg = new GradientDrawable();
+            tbg.setColor(act ? 0xFFF8FAFC : 0x00000000);
+            tbg.setCornerRadius(999f);
+            tab.setBackground(tbg);
+            tab.setPadding(14, 9, 15, 9);
+            tab.setMinimumHeight(38);
+            tab.setClickable(true);
+            tab.setFocusable(true);
+
+            int iconCol = act ? 0xFF2563EB : 0xFF94A3B8;
+            tab.addView(new TabIconView(this, i, iconCol), new LinearLayout.LayoutParams(dp(15), dp(15)));
+
+            TextView tv = labelTv(labels[i], 13f, act ? 0xFF0F172A : 0xFF94A3B8);
+            tv.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
+            tv.setSingleLine(true);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = 6;
+            tab.addView(tv, tlp);
+
+            tab.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     activeTab = idx;
                     renderTabBar();
@@ -261,11 +331,12 @@ public class SettingsActivity extends Activity {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             lp.rightMargin = 2;
-            tabButtonsHost.addView(b, lp);
+            tabButtonsHost.addView(tab, lp);
         }
     }
 
     private void renderCurrentTab() {
+        tileBatLbl = null; tileBatVal = null; tileRamVal = null; tileWifiVal = null; tileSiteVal = null;
         renderTabBar();
         contentHost.removeAllViews();
         if (activeTab == 0) buildHomeTab();
@@ -278,15 +349,27 @@ public class SettingsActivity extends Activity {
     private void buildHomeTab() {
         final SharedPreferences prefs = Prefs.get(this);
 
-        // Telemetry 4-tile row
+        // Telemetry 4-tile row (live-updated while SettingsActivity is resumed)
         LinearLayout tiles = new LinearLayout(this);
         tiles.setOrientation(LinearLayout.HORIZONTAL);
-        tiles.addView(statTile("БАТАРЕЯ", SiteSync.lastBat + "%" + (SiteSync.lastCharging ? " ⚡" : ""), 0xFF34D399), tileLp(8));
-        tiles.addView(statTile("ОЗУ СВОБ.", SiteSync.lastRamFree + " МБ", 0xFF60A5FA), tileLp(8));
-        tiles.addView(statTile("WI-FI", SiteSync.lastWifi, 0xFFFBBF24), tileLp(8));
+        LinearLayout batTile = statTile(liveCharging ? "ЗАРЯДКА" : "БАТАРЕЯ", liveBat + "%", 0xFF34D399);
+        tileBatLbl = (TextView) batTile.getChildAt(0);
+        tileBatVal = (TextView) batTile.getChildAt(1);
+        tiles.addView(batTile, tileLp(8));
+
+        LinearLayout ramTile = statTile("ОЗУ СВОБ.", liveRamFree + " МБ", 0xFF60A5FA);
+        tileRamVal = (TextView) ramTile.getChildAt(1);
+        tiles.addView(ramTile, tileLp(8));
+
+        LinearLayout wifiTile = statTile("WI-FI", liveWifi, 0xFFFBBF24);
+        tileWifiVal = (TextView) wifiTile.getChildAt(1);
+        tiles.addView(wifiTile, tileLp(8));
+
         String tok = prefs.getString(Prefs.KEY_SITE_TOKEN, null);
         String st = tok != null ? prefs.getString(Prefs.KEY_SITE_STATUS, "Онлайн") : "Не привязан";
-        tiles.addView(statTile("САЙТ", st, tok != null ? 0xFF38BDF8 : 0xFF94A3B8), tileLp(0));
+        LinearLayout siteTile = statTile("САЙТ", st, tok != null ? 0xFF38BDF8 : 0xFF94A3B8);
+        tileSiteVal = (TextView) siteTile.getChildAt(1);
+        tiles.addView(siteTile, tileLp(0));
         contentHost.addView(tiles);
 
         // Quick Controls card
@@ -494,8 +577,12 @@ public class SettingsActivity extends Activity {
             });
             btns.addView(applyBtn, new LinearLayout.LayoutParams(0, 38, 1.1f));
 
-            Button toggleBtn = pillBtn(inCarousel ? "✓ В ленте" : "+ Лента",
+            Button toggleBtn = pillBtn(inCarousel ? "В ленте" : "+ Лента",
                     0xFF1F2A3E, inCarousel ? 0xFF34D399 : 0xFF94A3B8, 11f);
+            if (inCarousel) {
+                GradientDrawable tbBg = (GradientDrawable) toggleBtn.getBackground();
+                tbBg.setStroke(2, 0xFF34D399);
+            }
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, 38, 0.9f);
             tlp.leftMargin = 6;
             toggleBtn.setOnClickListener(new View.OnClickListener() {
@@ -565,7 +652,7 @@ public class SettingsActivity extends Activity {
                 timeTv.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
                 info.addView(timeTv);
                 info.addView(labelTv(a.label + " · " + a.getDaysSummary(), 13f, a.enabled ? 0xFFCBD5E1 : 0xFF64748B));
-                info.addView(labelTv("♪ " + Prefs.getRingtoneDisplayName(this, a.ringtoneId)
+                info.addView(labelTv("Мелодия: " + Prefs.getRingtoneDisplayName(this, a.ringtoneId)
                         + (a.sunrise ? " • Рассвет" : "")
                         + (a.vibrate ? " • Вибро" : "")
                         + " • +" + a.snoozeMin + "м", 11.5f, 0xFF60A5FA));
@@ -574,7 +661,7 @@ public class SettingsActivity extends Activity {
                 });
                 row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-                Button ringBtn = pillBtn("▶", 0xFF243047, 0xFFF8FAFC, 13f);
+                Button ringBtn = pillBtn("Тест", 0xFF243047, 0xFFF8FAFC, 12f);
                 ringBtn.setPadding(14, 8, 14, 8);
                 ringBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -645,17 +732,17 @@ public class SettingsActivity extends Activity {
                 rRow.setOrientation(LinearLayout.HORIZONTAL);
                 rRow.setGravity(Gravity.CENTER_VERTICAL);
                 rRow.setPadding(0, 6, 0, 6);
-                rRow.addView(labelTv("♪ " + rtName + (local != null ? "  ✓" : "  (загрузка...)"), 13.5f,
+                rRow.addView(labelTv(rtName + (local != null ? "  • ОК" : "  (загрузка...)"), 13.5f,
                         local != null ? 0xFFE2E8F0 : 0xFF94A3B8), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-                Button playBtn = pillBtn(playing ? "■ Стоп" : "▶ Слушать", 0xFF1E293B, 0xFFF8FAFC, 12f);
+                Button playBtn = pillBtn(playing ? "Стоп" : "Слушать", 0xFF1E293B, 0xFFF8FAFC, 12f);
                 playBtn.setEnabled(local != null);
                 playBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { togglePreview(rtId, local); }
                 });
                 rRow.addView(playBtn);
 
-                Button delBtn = pillBtn("✕", 0xFF3F1D24, 0xFFFCA5A5, 12f);
+                Button delBtn = pillBtn("×", 0xFF3F1D24, 0xFFFCA5A5, 14f);
                 LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
                 delLp.leftMargin = 8;
@@ -1005,7 +1092,11 @@ public class SettingsActivity extends Activity {
         int cur = prefs.getInt(Prefs.KEY_ACCENT, 1);
         for (int i = 0; i < Prefs.ACCENT_COLORS.length; i++) {
             final int idx = i;
-            Button cb = pillBtn((i == cur ? "● " : "") + Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14, 12f);
+            Button cb = pillBtn(Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14, 12f);
+            if (i == cur) {
+                GradientDrawable abg = (GradientDrawable) cb.getBackground();
+                abg.setStroke(3, 0xFFFFFFFF);
+            }
             cb.setPadding(6, 8, 6, 8);
             cb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -1290,6 +1381,12 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         sActive = this;
+        try {
+            Intent sticky = registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (sticky != null) parseBatteryIntent(sticky);
+        } catch (Exception ignored) {}
+        updateLiveMetrics();
+        handler.postDelayed(metricsTick, 2500L);
         handler.postDelayed(liveSyncTick, 1500L);
     }
 
@@ -1297,8 +1394,95 @@ public class SettingsActivity extends Activity {
     protected void onPause() {
         if (sActive == this) sActive = null;
         handler.removeCallbacks(liveSyncTick);
+        handler.removeCallbacks(metricsTick);
+        try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
         stopPreview();
         super.onPause();
+    }
+
+    private void parseBatteryIntent(Intent intent) {
+        if (intent == null) return;
+        int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+        int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+        int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+        int temp = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
+        if (level >= 0 && scale > 0) {
+            liveBat = (int) ((level * 100f) / scale);
+            SiteSync.lastBat = liveBat;
+        }
+        liveCharging = (status == BatteryManager.BATTERY_STATUS_CHARGING
+                || status == BatteryManager.BATTERY_STATUS_FULL);
+        liveBatTemp = temp / 10f;
+        SiteSync.lastCharging = liveCharging;
+        SiteSync.lastBatTemp = liveBatTemp;
+        runOnUiThread(new Runnable() {
+            @Override public void run() { updateTelemetryTiles(); }
+        });
+    }
+
+    private void updateLiveMetrics() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                liveRamFree = (int) (mi.availMem / (1024L * 1024L));
+                liveRamTotal = (int) (mi.totalMem / (1024L * 1024L));
+                SiteSync.lastRamFree = liveRamFree;
+                SiteSync.lastRamTotal = liveRamTotal;
+            }
+        } catch (Exception ignored) {}
+
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                WifiInfo wi = wm.getConnectionInfo();
+                if (wi != null && wi.getNetworkId() != -1) {
+                    int rssi = wi.getRssi();
+                    int pct = Math.max(0, Math.min(100, WifiManager.calculateSignalLevel(rssi, 100)));
+                    String ssid = wi.getSSID();
+                    if (ssid != null) ssid = ssid.replace("\"", "");
+                    if (ssid == null || ssid.equals("<unknown ssid>")) ssid = "Wi-Fi";
+                    if (ssid.length() > 10) ssid = ssid.substring(0, 10);
+                    liveWifi = ssid + " " + pct + "%";
+                    SiteSync.lastWifi = liveWifi;
+                    SiteSync.lastWifiRssi = rssi;
+                    SiteSync.lastWifiPct = pct;
+                } else {
+                    liveWifi = "Не подкл.";
+                    SiteSync.lastWifi = liveWifi;
+                    SiteSync.lastWifiRssi = -100;
+                    SiteSync.lastWifiPct = 0;
+                }
+            } else {
+                liveWifi = "Выкл";
+                SiteSync.lastWifi = liveWifi;
+                SiteSync.lastWifiRssi = -100;
+                SiteSync.lastWifiPct = 0;
+            }
+        } catch (Exception e) {
+            liveWifi = "Н/Д";
+            SiteSync.lastWifi = liveWifi;
+            SiteSync.lastWifiRssi = -100;
+            SiteSync.lastWifiPct = 0;
+        }
+        runOnUiThread(new Runnable() {
+            @Override public void run() { updateTelemetryTiles(); }
+        });
+    }
+
+    private void updateTelemetryTiles() {
+        if (tileBatLbl != null) tileBatLbl.setText(liveCharging ? "ЗАРЯДКА" : "БАТАРЕЯ");
+        if (tileBatVal != null) tileBatVal.setText(liveBat + "%");
+        if (tileRamVal != null) tileRamVal.setText(liveRamFree + " МБ");
+        if (tileWifiVal != null) tileWifiVal.setText(liveWifi);
+        if (tileSiteVal != null) {
+            SharedPreferences p = Prefs.get(this);
+            String tok = p.getString(Prefs.KEY_SITE_TOKEN, null);
+            String st = tok != null ? p.getString(Prefs.KEY_SITE_STATUS, "Онлайн") : "Не привязан";
+            tileSiteVal.setText(st);
+            tileSiteVal.setTextColor(tok != null ? 0xFF38BDF8 : 0xFF94A3B8);
+        }
     }
 
     @Override
@@ -1310,6 +1494,88 @@ public class SettingsActivity extends Activity {
     }
 
     // ==================== Tiny Style Helpers ====================
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** Crisp Canvas vector icons for API 19 (replaces missing Roboto glyphs ⌂ ⊞ ⏰ ⚙ ←). */
+    private static class TabIconView extends View {
+        private final int type;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF rf = new RectF();
+
+        TabIconView(Context c, int type, int color) {
+            super(c);
+            this.type = type;
+            p.setColor(color);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth();
+            float h = getHeight();
+            float s = Math.min(w, h);
+            if (s <= 0f) return;
+            float sw = Math.max(1.5f, s * 0.105f);
+            p.setStrokeWidth(sw);
+
+            if (type == 0) {
+                // Home house
+                path.reset();
+                path.moveTo(s * 0.14f, s * 0.46f);
+                path.lineTo(s * 0.50f, s * 0.14f);
+                path.lineTo(s * 0.86f, s * 0.46f);
+                c.drawPath(path, p);
+                path.reset();
+                path.moveTo(s * 0.24f, s * 0.42f);
+                path.lineTo(s * 0.24f, s * 0.85f);
+                path.lineTo(s * 0.76f, s * 0.85f);
+                path.lineTo(s * 0.76f, s * 0.42f);
+                c.drawPath(path, p);
+            } else if (type == 1) {
+                // 2x2 watchfaces grid
+                float r = s * 0.08f;
+                rf.set(s * 0.14f, s * 0.14f, s * 0.44f, s * 0.44f);
+                c.drawRoundRect(rf, r, r, p);
+                rf.set(s * 0.56f, s * 0.14f, s * 0.86f, s * 0.44f);
+                c.drawRoundRect(rf, r, r, p);
+                rf.set(s * 0.14f, s * 0.56f, s * 0.44f, s * 0.86f);
+                c.drawRoundRect(rf, r, r, p);
+                rf.set(s * 0.56f, s * 0.56f, s * 0.86f, s * 0.86f);
+                c.drawRoundRect(rf, r, r, p);
+            } else if (type == 2) {
+                // Alarm clock
+                c.drawCircle(s * 0.50f, s * 0.54f, s * 0.31f, p);
+                c.drawLine(s * 0.50f, s * 0.54f, s * 0.50f, s * 0.37f, p);
+                c.drawLine(s * 0.50f, s * 0.54f, s * 0.62f, s * 0.61f, p);
+                c.drawLine(s * 0.18f, s * 0.24f, s * 0.31f, s * 0.14f, p);
+                c.drawLine(s * 0.82f, s * 0.24f, s * 0.69f, s * 0.14f, p);
+            } else if (type == 3) {
+                // Settings gear
+                float cx = s * 0.50f, cy = s * 0.50f;
+                c.drawCircle(cx, cy, s * 0.24f, p);
+                c.drawCircle(cx, cy, s * 0.09f, p);
+                for (int i = 0; i < 6; i++) {
+                    double a = Math.toRadians(i * 60.0);
+                    float cos = (float) Math.cos(a), sin = (float) Math.sin(a);
+                    c.drawLine(cx + cos * s * 0.28f, cy + sin * s * 0.28f,
+                            cx + cos * s * 0.42f, cy + sin * s * 0.42f, p);
+                }
+            } else if (type == 4) {
+                // Back chevron
+                path.reset();
+                path.moveTo(s * 0.65f, s * 0.18f);
+                path.lineTo(s * 0.31f, s * 0.50f);
+                path.lineTo(s * 0.65f, s * 0.82f);
+                c.drawPath(path, p);
+            }
+        }
+    }
+
     private void toast(String msg) {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
