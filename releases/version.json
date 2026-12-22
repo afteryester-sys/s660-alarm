@@ -1,7 +1,7 @@
 {
-  "versionCode": 2,
-  "versionName": "1.0.1",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.0.1/s660-alarm.apk",
-  "sha256": "ea7a5db02c1921bb2f5231d2fe19534dfb767d2db37b3897832f9d406dd24acc",
-  "notes": "Полировка: мягкий радиальный неон, выровненное свечение цифр, убрана пустая иконка шестерёнки"
+  "versionCode": 3,
+  "versionName": "1.0.2",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.0.2/s660-alarm.apk",
+  "sha256": "1461a81bafbf4404691d95b32db5318d8245b3855fbbf718bc6c84efae3648d8",
+  "notes": "Прямые обновления с GitHub через встроенный TLS 1.3 (OpenSSL 3.5.7 / curl 8.21.0)"
 }

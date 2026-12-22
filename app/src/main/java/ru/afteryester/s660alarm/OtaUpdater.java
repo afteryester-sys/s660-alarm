@@ -13,14 +13,19 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 
 public class OtaUpdater {
+    public static final String CURL_BIN = "/data/local/s660-curl";
+
     public interface Callback {
         void onStatus(String msg);
         void onUpdateAvailable(UpdateInfo info);
@@ -63,6 +68,122 @@ public class OtaUpdater {
         }
     }
 
+    private static boolean hasModernCurl() {
+        File f = new File(CURL_BIN);
+        return f.exists() && f.canExecute();
+    }
+
+    private static String resolveHost(String host) throws Exception {
+        InetAddress addr = InetAddress.getByName(host);
+        return addr.getHostAddress();
+    }
+
+    /**
+     * Fetches a URL into outFile using static curl 8.21 + OpenSSL 3.5.7 (TLS 1.3),
+     * manually following redirects so Android's DNS (InetAddress) resolves every hop.
+     */
+    private static void fetchToFileViaCurl(String urlStr, File outFile, int maxRedirects) throws Exception {
+        String current = urlStr;
+        for (int hop = 0; hop <= maxRedirects; hop++) {
+            URL u = new URL(current);
+            String host = u.getHost();
+            String proto = u.getProtocol();
+            int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(proto) ? 443 : 80);
+            String ip = resolveHost(host);
+
+            File hdrFile = new File(outFile.getParentFile(), "ota_hdr.tmp");
+            if (hdrFile.exists()) hdrFile.delete();
+            if (outFile.exists()) outFile.delete();
+
+            String[] cmd = new String[] {
+                    CURL_BIN, "-sS", "-k",
+                    "--connect-timeout", "12",
+                    "--max-time", "90",
+                    "-A", "S660-Alarm/1.0",
+                    "--resolve", host + ":" + port + ":" + ip,
+                    "-D", hdrFile.getAbsolutePath(),
+                    "-o", outFile.getAbsolutePath(),
+                    current
+            };
+            Process p = Runtime.getRuntime().exec(cmd);
+            InputStream errStream = p.getErrorStream();
+            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            byte[] eb = new byte[1024];
+            int en;
+            while ((en = errStream.read(eb)) != -1) errBuf.write(eb, 0, en);
+            int rc = p.waitFor();
+            if (rc != 0) {
+                throw new Exception("curl(" + rc + "): " + new String(errBuf.toByteArray(), "UTF-8").trim());
+            }
+
+            String hdrText = readFileUtf8(hdrFile);
+            hdrFile.delete();
+            int status = parseHttpStatus(hdrText);
+            if (status >= 300 && status < 400) {
+                String loc = parseHeader(hdrText, "location");
+                if (loc == null || loc.length() == 0) {
+                    throw new Exception("HTTP " + status + " без Location");
+                }
+                if (!loc.startsWith("http")) {
+                    loc = new URL(u, loc).toString();
+                }
+                current = loc;
+                continue;
+            }
+            if (status != 200) {
+                throw new Exception("HTTP " + status + " от " + host);
+            }
+            return;
+        }
+        throw new Exception("Слишком много редиректов");
+    }
+
+    private static int parseHttpStatus(String hdr) {
+        if (hdr == null) return 0;
+        Matcher m = Pattern.compile("HTTP/\\S+\\s+(\\d{3})").matcher(hdr);
+        int code = 0;
+        while (m.find()) {
+            code = Integer.parseInt(m.group(1));
+        }
+        return code;
+    }
+
+    private static String parseHeader(String hdr, String name) {
+        if (hdr == null) return null;
+        String[] lines = hdr.split("\\r?\\n");
+        String prefix = name.toLowerCase(Locale.US) + ":";
+        for (int i = lines.length - 1; i >= 0; i--) {
+            String l = lines[i].trim();
+            if (l.toLowerCase(Locale.US).startsWith(prefix)) {
+                return l.substring(prefix.length()).trim();
+            }
+        }
+        return null;
+    }
+
+    private static String readFileUtf8(File f) throws Exception {
+        if (!f.exists()) return "";
+        FileInputStream fis = new FileInputStream(f);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = fis.read(buf)) != -1) bos.write(buf, 0, n);
+        fis.close();
+        return new String(bos.toByteArray(), "UTF-8");
+    }
+
+    private static String sha256File(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        FileInputStream fis = new FileInputStream(f);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = fis.read(buf)) != -1) md.update(buf, 0, n);
+        fis.close();
+        StringBuilder hex = new StringBuilder();
+        for (byte b : md.digest()) hex.append(String.format("%02x", b));
+        return hex.toString();
+    }
+
     private static HttpURLConnection openConnection(String urlStr) throws Exception {
         URL url = new URL(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -76,23 +197,23 @@ public class OtaUpdater {
         return conn;
     }
 
-    private static String fetchString(String urlStr) throws Exception {
+    private static void fetchToFile(Context c, String urlStr, File outFile) throws Exception {
+        if (hasModernCurl()) {
+            fetchToFileViaCurl(urlStr, outFile, 8);
+            return;
+        }
         HttpURLConnection conn = openConnection(urlStr);
         try {
             int code = conn.getResponseCode();
-            if (code >= 300 && code < 400) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (loc != null) return fetchString(loc);
-            }
             if (code != 200) throw new Exception("HTTP " + code);
             InputStream in = conn.getInputStream();
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
+            FileOutputStream fos = new FileOutputStream(outFile);
+            byte[] buf = new byte[8192];
             int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+            fos.flush();
+            fos.close();
             in.close();
-            return new String(out.toByteArray(), "UTF-8");
         } finally {
             conn.disconnect();
         }
@@ -117,6 +238,7 @@ public class OtaUpdater {
                 { "VPS РФ", vpsUrl }
         };
 
+        File tmpJson = new File(c.getCacheDir(), "ota_version.json");
         String lastErr = "Нет сети";
         for (String[] s : sources) {
             String name = s[0];
@@ -124,7 +246,8 @@ public class OtaUpdater {
             if (url == null || url.trim().length() == 0) continue;
             if (cb != null) cb.onStatus("Проверяю " + name + "...");
             try {
-                String body = fetchString(url);
+                fetchToFile(c, url, tmpJson);
+                String body = readFileUtf8(tmpJson);
                 JSONObject j = new JSONObject(body);
                 int vc = j.getInt("versionCode");
                 String vn = j.optString("versionName", "?");
@@ -160,44 +283,16 @@ public class OtaUpdater {
     }
 
     public static void downloadAndInstall(Context c, UpdateInfo info, Callback cb) {
-        File tmpFile = new File("/cache/s660_alarm_update.apk");
-        File fallbackFile = new File(c.getCacheDir(), "s660_alarm_update.apk");
-        File outFile = fallbackFile;
+        File outFile = new File(c.getCacheDir(), "s660_alarm_update.apk");
 
         try {
-            if (cb != null) cb.onStatus("Скачиваю v" + info.versionName + "...");
-            HttpURLConnection conn = openConnection(info.apkUrl);
-            int code = conn.getResponseCode();
-            if (code >= 300 && code < 400) {
-                String loc = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (loc != null) conn = openConnection(loc);
-                code = conn.getResponseCode();
-            }
-            if (code != 200) throw new Exception("HTTP " + code);
+            if (cb != null) cb.onStatus("Скачиваю v" + info.versionName + " (" + info.source + ")...");
+            fetchToFile(c, info.apkUrl, outFile);
 
-            InputStream in = conn.getInputStream();
-            FileOutputStream fos = new FileOutputStream(outFile);
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] buf = new byte[8192];
-            int n;
-            long total = 0;
-            while ((n = in.read(buf)) != -1) {
-                fos.write(buf, 0, n);
-                md.update(buf, 0, n);
-                total += n;
-            }
-            fos.flush();
-            fos.close();
-            in.close();
-            conn.disconnect();
-
+            long total = outFile.length();
             if (total < 10_000) throw new Exception("Файл слишком маленький (" + total + "B)");
 
-            StringBuilder hex = new StringBuilder();
-            for (byte b : md.digest()) hex.append(String.format("%02x", b));
-            String actualSha = hex.toString();
-
+            String actualSha = sha256File(outFile);
             if (info.sha256 != null && info.sha256.length() == 64) {
                 if (!actualSha.equalsIgnoreCase(info.sha256.trim())) {
                     outFile.delete();
@@ -211,7 +306,6 @@ public class OtaUpdater {
                 saveStatus(c, "Обновлено до v" + info.versionName);
                 if (cb != null) cb.onDone(true, "Установлено v" + info.versionName);
             } else {
-                // Fallback to manual Android installer
                 Intent intent = new Intent(Intent.ACTION_VIEW);
                 intent.setDataAndType(Uri.fromFile(outFile), "application/vnd.android.package-archive");
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
