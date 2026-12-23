@@ -118,9 +118,15 @@ public class ClockCanvasView extends View {
     private final int[] tmpFgs = new int[8];
     private final float[] tmpFracs = new float[8];
 
-    // Pre-baked tiny aurora sprites (128x72) for silky 60fps on Mali-400
-    private Bitmap aurora1, aurora2, auroraNight;
+    // Pre-baked tiny sprites (128x72) for silky 60fps on Mali-400
+    private Bitmap aurora1, aurora2, auroraNight, orbWarm, orbCool;
     private int lastW = 0, lastH = 0;
+
+    // Pre-allocated starfield for face 15 (Лунная Полночь) — ZERO onDraw() alloc
+    private static final float[] STAR_X = {0.07f,0.13f,0.19f,0.24f,0.31f,0.38f,0.44f,0.52f,0.59f,0.66f,0.74f,0.81f,0.88f,0.93f,0.09f,0.16f,0.28f,0.35f,0.48f,0.62f,0.71f,0.84f,0.91f,0.12f,0.22f,0.56f,0.77f,0.86f};
+    private static final float[] STAR_Y = {0.11f,0.28f,0.08f,0.42f,0.16f,0.09f,0.22f,0.12f,0.31f,0.14f,0.26f,0.09f,0.19f,0.35f,0.64f,0.78f,0.71f,0.84f,0.77f,0.82f,0.68f,0.74f,0.62f,0.48f,0.56f,0.88f,0.46f,0.53f};
+    private static final float[] STAR_R = {1.4f,1.9f,1.2f,1.6f,2.1f,1.3f,1.5f,2.0f,1.2f,1.7f,1.4f,1.8f,1.3f,1.5f,1.2f,1.6f,1.4f,1.1f,1.8f,1.3f,1.5f,1.9f,1.2f,1.4f,1.1f,1.6f,1.3f,1.5f};
+    private static final float[] STAR_P = {0.2f,1.1f,2.3f,0.7f,1.9f,3.1f,0.4f,2.7f,1.5f,0.9f,2.1f,3.5f,0.6f,1.8f,2.9f,0.3f,1.4f,2.6f,0.8f,2.2f,3.3f,0.5f,1.7f,2.8f,1.2f,2.4f,0.1f,3.0f};
 
     // 5x7 dot-matrix font bitmasks for digits 0..9 and ':'
     private static final int[][] DOT_FONT = new int[][] {
@@ -193,6 +199,18 @@ public class ClockCanvasView extends View {
             p.setShader(new RadialGradient(sw * 0.5f, sh * 0.5f, sw * 0.48f,
                     new int[]{0x667F1D1D, 0x33450A0A, 0x00030000}, null, Shader.TileMode.CLAMP));
             c3.drawRect(0, 0, sw, sh, p);
+
+            orbWarm = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            Canvas c4 = new Canvas(orbWarm);
+            p.setShader(new RadialGradient(sw * 0.5f, sh * 0.5f, sw * 0.46f,
+                    new int[]{0xCCFB923C, 0x77DB2777, 0x000A0C16}, null, Shader.TileMode.CLAMP));
+            c4.drawRect(0, 0, sw, sh, p);
+
+            orbCool = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            Canvas c5 = new Canvas(orbCool);
+            p.setShader(new RadialGradient(sw * 0.5f, sh * 0.5f, sw * 0.46f,
+                    new int[]{0xCC38BDF8, 0x666366F1, 0x000A0C16}, null, Shader.TileMode.CLAMP));
+            c5.drawRect(0, 0, sw, sh, p);
         } catch (Throwable ignored) {}
     }
 
@@ -499,7 +517,17 @@ public class ClockCanvasView extends View {
             case 8: drawRetroFlip(c, w, h, accent, nb, prefs, nowUp); break;
             case 9: drawCyberHud(c, w, h, secProg, accent, nb, prefs, nowUp); break;
             case 10: drawAuroraGlass(c, w, h, accent, nb, prefs, nowUp); break;
-            default: drawNightEmber(c, w, h, nb, prefs, nowUp); break;
+            case 11: drawNightEmber(c, w, h, nb, prefs, nowUp); break;
+            case 12: drawMinimalTypo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+            case 13: drawBauhausGeo(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+            case 14: drawAnalogRadar(c, w, h, hrS, minS, secS, accent, nb, prefs, nowUp); break;
+            case 15: drawLunarMidnight(c, w, h, accent, nb, prefs, nowUp); break;
+            case 16: drawKyotoStation(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+            case 17: drawNeonTube(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+            case 18: drawAviationDial(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+            case 19: drawGlassGradient(c, w, h, accent, nb, prefs, nowUp); break;
+            case 20: drawNordicMorning(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+            default: drawVintageNixie(c, w, h, accent, nb, prefs, nowUp); break;
         }
     }
 
@@ -610,13 +638,13 @@ public class ClockCanvasView extends View {
         }
         if (wWifi && n < 4) {
             tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = bCol(0xFF64D2FF, 0xFF991B1B, nb);
-            tmpVals[n] = wifiPct > 0 ? Math.round(smoothWifiPct) + "%" : "—"; tmpLbls[n] = "WI-FI"; n++;
+            tmpVals[n] = wifiPct > 0 ? Math.round(smoothWifiPct) + "%" : "—"; tmpLbls[n] = "СЕТЬ"; n++;
         }
         boolean lightInRing = false;
         if (wLight && n < 4) {
             float lFrac = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f;
             tmpFracs[n] = lFrac; tmpCols[n] = bCol(0xFFFFD60A, 0xFFB91C1C, nb);
-            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ LX"; n++;
+            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ ЛК"; n++;
             lightInRing = true;
         }
         if (wTemp && n < 4) {
@@ -767,7 +795,7 @@ public class ClockCanvasView extends View {
 
         pText.setTextAlign(Paint.Align.RIGHT);
         pText.setColor(sideCol);
-        if (wBat) c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.20f, pText);
+        if (wBat) c.drawText("БАТ " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.20f, pText);
         if (wTemp) c.drawText(tempText(), w * 0.95f, h * 0.34f, pText);
         if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, h * 0.48f, pText);
         if (wUp) c.drawText(uptimeShortText(), w * 0.95f, h * 0.62f, pText);
@@ -829,7 +857,7 @@ public class ClockCanvasView extends View {
             barY += barStep;
         }
         if (wWifi) {
-            drawTinyBar(c, rx, barY, w * 0.22f, h * 0.022f, smoothWifiPct / 100f, bCol(0xFF30D158, 0xFF7F1D1D, nb), "WI-FI " + Math.round(smoothWifiPct) + "%", nb);
+            drawTinyBar(c, rx, barY, w * 0.22f, h * 0.022f, smoothWifiPct / 100f, bCol(0xFF30D158, 0xFF7F1D1D, nb), "СЕТЬ " + Math.round(smoothWifiPct) + "%", nb);
             barY += barStep;
         }
         if (wLight) {
@@ -908,16 +936,16 @@ public class ClockCanvasView extends View {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
             tmpBgs[n] = alOn ? bCol(0xFFFFDAD6, 0xFF2E0808, nb) : bCol(0xFF1E2129, 0xFF120303, nb);
             tmpFgs[n] = alOn ? bCol(0xFF410002, 0xFFDC2626, nb) : bCol(0xFF9CA3AF, 0xFF6B1414, nb);
-            tmpVals[n] = alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "OFF";
+            tmpVals[n] = alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ВЫКЛ";
             tmpLbls[n] = "БУДИЛЬНИК"; n++;
         }
         if (wWifi) {
             tmpBgs[n] = bCol(0xFFCCE5FF, 0xFF1A0505, nb); tmpFgs[n] = bCol(0xFF002F4F, 0xFFB91C1C, nb);
-            tmpVals[n] = wifiPct > 0 ? wifiPct + "%" : "—"; tmpLbls[n] = "WI-FI"; n++;
+            tmpVals[n] = wifiPct > 0 ? wifiPct + "%" : "—"; tmpLbls[n] = "СЕТЬ"; n++;
         }
         if (wLight) {
             tmpBgs[n] = bCol(0xFFFFEAB3, 0xFF1F0606, nb); tmpFgs[n] = bCol(0xFF3E2D00, 0xFFB91C1C, nb);
-            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ LX"; n++;
+            tmpVals[n] = lightLux >= 0f ? Math.round(lightLux) + "" : "—"; tmpLbls[n] = "СВЕТ ЛК"; n++;
         }
         if (wTemp && n < 8) {
             tmpBgs[n] = bCol(0xFFFFDDD2, 0xFF1C0404, nb); tmpFgs[n] = bCol(0xFF4A1809, 0xFFB91C1C, nb);
@@ -1014,7 +1042,7 @@ public class ClockCanvasView extends View {
         float baseTs = h * 0.038f;
         pText.setTextSize(fitTextSize(pText, dateShort, baseTs, maxRightW, h * 0.024f));
         c.drawText(dateShort, w * 0.95f, ry, pText); ry += step;
-        if (wBat) { String t = "BAT " + Math.round(smoothBat) + "%"; pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
+        if (wBat) { String t = "БАТ " + Math.round(smoothBat) + "%"; pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
         if (wTemp) { String t = tempText(); pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
         if (wRam) { String t = "ОЗУ " + ramFreeMb + " МБ"; pText.setTextSize(fitTextSize(pText, t, baseTs, maxRightW, h * 0.024f)); c.drawText(t, w * 0.95f, ry, pText); ry += step; }
         if (wWifi) { pText.setTextSize(fitTextSize(pText, wifiLabel, baseTs, maxRightW, h * 0.024f)); c.drawText(wifiLabel, w * 0.95f, ry, pText); ry += step; }
@@ -1069,7 +1097,7 @@ public class ClockCanvasView extends View {
         String topLeft = dateShort;
         if (wAlarm) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-            topLeft = topLeft + "  •  " + (alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ALM OFF");
+            topLeft = topLeft + "  •  " + (alOn ? "БУД " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "БУД ВЫКЛ");
         }
         c.drawText(topLeft, w * 0.06f, h * 0.11f, pMono);
 
@@ -1096,7 +1124,7 @@ public class ClockCanvasView extends View {
         pMono.setColor(metaCol);
         String rightMeta = "";
         if (wTemp) rightMeta = appendSep(rightMeta, tempText());
-        if (wRam) rightMeta = appendSep(rightMeta, ramFreeMb + " MB");
+        if (wRam) rightMeta = appendSep(rightMeta, ramFreeMb + " МБ");
         if (wWifi) rightMeta = appendSep(rightMeta, wifiLabel);
         if (wLight) rightMeta = appendSep(rightMeta, luxText());
         if (wUp) rightMeta = appendSep(rightMeta, uptimeShortText());
@@ -1167,7 +1195,7 @@ public class ClockCanvasView extends View {
         if (wAlarm) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
             pText.setColor(alOn ? bCol(0xFFD93829, 0xFFDC2626, nb) : dimCol);
-            c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "ALM OFF",
+            c.drawText(alOn ? "БУД " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "БУД ВЫКЛ",
                     w * 0.06f, h * 0.51f, pText);
         }
         if (wLight) { pText.setColor(sideCol); c.drawText(luxText(), w * 0.06f, h * 0.78f, pText); }
@@ -1175,7 +1203,7 @@ public class ClockCanvasView extends View {
         pText.setTextAlign(Paint.Align.RIGHT);
         if (wBat) {
             pText.setColor(smoothBat < 20 ? bCol(0xFFF2C918, 0xFFDC2626, nb) : sideCol);
-            c.drawText("BAT " + Math.round(smoothBat) + "%", w * 0.94f, h * 0.22f, pText);
+            c.drawText("БАТ " + Math.round(smoothBat) + "%", w * 0.94f, h * 0.22f, pText);
         }
         pText.setColor(sideCol);
         if (wTemp) c.drawText(tempText(), w * 0.94f, h * 0.36f, pText);
@@ -1221,7 +1249,7 @@ public class ClockCanvasView extends View {
         }
 
         String bLeft = "";
-        if (wBat) bLeft = appendSep(bLeft, "BAT " + Math.round(smoothBat) + "%");
+        if (wBat) bLeft = appendSep(bLeft, "БАТ " + Math.round(smoothBat) + "%");
         if (wTemp) bLeft = appendSep(bLeft, tempText());
         if (wRam) bLeft = appendSep(bLeft, "ОЗУ " + ramFreeMb + " МБ");
         if (bLeft.length() > 0) {
@@ -1337,13 +1365,13 @@ public class ClockCanvasView extends View {
         pMono.setColor(bCol(0xFF4F7B88, 0xFF7F1D1D, nb));
         pMono.setTextAlign(Paint.Align.LEFT);
         String hdr = dateUpper + (wOta ? " // " + otaBadge : " // S660");
-        if (wUp) hdr += " // UP " + uptimeShortText();
+        if (wUp) hdr += " // РАБ " + uptimeShortText();
         c.drawText(hdr, w * 0.08f, h * 0.12f, pMono);
         if (wAlarm) {
             pMono.setTextAlign(Paint.Align.RIGHT);
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
             pMono.setColor(alOn ? bCol(0xFF00E676, 0xFFDC2626, nb) : bCol(0xFF4F7B88, 0xFF551111, nb));
-            c.drawText(alOn ? "ALM " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) + " [ON]" : "ALM [OFF]",
+            c.drawText(alOn ? "БУД " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) + " [ВКЛ]" : "БУД [ВЫКЛ]",
                     w * 0.92f, h * 0.12f, pMono);
         }
 
@@ -1368,14 +1396,14 @@ public class ClockCanvasView extends View {
         }
 
         int n = 0;
-        if (wBat) { tmpFracs[n] = smoothBat / 100f; tmpCols[n] = bCol(0xFF00E676, 0xFF991B1B, nb); tmpLbls[n] = "BAT " + Math.round(smoothBat) + "%"; n++; }
-        if (wRam) { tmpFracs[n] = smoothRamPct / 100f; tmpCols[n] = hudCol; tmpLbls[n] = "RAM " + Math.round(smoothRamPct) + "%"; n++; }
-        if (wWifi) { tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = bCol(0xFFFFB300, 0xFF991B1B, nb); tmpLbls[n] = "WIFI " + Math.round(smoothWifiPct) + "%"; n++; }
-        if (wLight) { tmpFracs[n] = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f; tmpCols[n] = bCol(0xFFFFD60A, 0xFFB91C1C, nb); tmpLbls[n] = lightLux >= 0f ? ("LUX " + Math.round(lightLux)) : "LUX —"; n++; }
-        if (wTemp) { tmpFracs[n] = Math.min(1f, batteryTempC / 50f); tmpCols[n] = bCol(0xFFFF3D57, 0xFFDC2626, nb); tmpLbls[n] = "TMP " + Math.round(batteryTempC) + "C"; n++; }
+        if (wBat) { tmpFracs[n] = smoothBat / 100f; tmpCols[n] = bCol(0xFF00E676, 0xFF991B1B, nb); tmpLbls[n] = "БАТ " + Math.round(smoothBat) + "%"; n++; }
+        if (wRam) { tmpFracs[n] = smoothRamPct / 100f; tmpCols[n] = hudCol; tmpLbls[n] = "ОЗУ " + Math.round(smoothRamPct) + "%"; n++; }
+        if (wWifi) { tmpFracs[n] = smoothWifiPct / 100f; tmpCols[n] = bCol(0xFFFFB300, 0xFF991B1B, nb); tmpLbls[n] = "СЕТЬ " + Math.round(smoothWifiPct) + "%"; n++; }
+        if (wLight) { tmpFracs[n] = lightLux >= 0f ? Math.min(1f, lightLux / 1000f) : 0f; tmpCols[n] = bCol(0xFFFFD60A, 0xFFB91C1C, nb); tmpLbls[n] = lightLux >= 0f ? ("СВЕТ " + Math.round(lightLux)) : "СВЕТ —"; n++; }
+        if (wTemp) { tmpFracs[n] = Math.min(1f, batteryTempC / 50f); tmpCols[n] = bCol(0xFFFF3D57, 0xFFDC2626, nb); tmpLbls[n] = "ТЕМП " + Math.round(batteryTempC) + "°C"; n++; }
         if (wDay && n < 6) {
             int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
-            tmpFracs[n] = mins / 1440f; tmpCols[n] = bCol(0xFFBF5AF2, 0xFF7F1D1D, nb); tmpLbls[n] = "DAY " + Math.round((mins / 1440f) * 100f) + "%"; n++;
+            tmpFracs[n] = mins / 1440f; tmpCols[n] = bCol(0xFFBF5AF2, 0xFF7F1D1D, nb); tmpLbls[n] = "ДЕНЬ " + Math.round((mins / 1440f) * 100f) + "%"; n++;
         }
 
         if (n > 0) {
@@ -1454,7 +1482,7 @@ public class ClockCanvasView extends View {
         if (wBat && n < 6) { tmpLbls[n] = "БАТАРЕЯ"; tmpVals[n] = Math.round(smoothBat) + "%"; n++; }
         if (wTemp && n < 6) { tmpLbls[n] = "ТЕМП."; tmpVals[n] = tempText(); n++; }
         if (wRam && n < 6) { tmpLbls[n] = "ОЗУ"; tmpVals[n] = ramFreeMb + " МБ"; n++; }
-        if (wWifi && n < 6) { tmpLbls[n] = "WI-FI"; tmpVals[n] = wifiLabel; n++; }
+        if (wWifi && n < 6) { tmpLbls[n] = "СЕТЬ"; tmpVals[n] = wifiLabel; n++; }
         if (wLight && n < 6) { tmpLbls[n] = "СВЕТ"; tmpVals[n] = luxText(); n++; }
         if (wAlarm && n < 6) {
             boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
@@ -1551,7 +1579,7 @@ public class ClockCanvasView extends View {
             c.drawText(bCenter, w * 0.5f, h * 0.89f, pText);
         }
         String bRight = "";
-        if (wWifi) bRight = appendSep(bRight, wifiPct > 0 ? "Wi-Fi" : "—");
+        if (wWifi) bRight = appendSep(bRight, wifiPct > 0 ? "Сеть" : "—");
         if (wLight) bRight = appendSep(bRight, luxText());
         if (wOta) bRight = appendSep(bRight, otaBadge);
         if (bRight.length() > 0) {
@@ -1559,6 +1587,599 @@ public class ClockCanvasView extends View {
             pText.setColor(0xFF7F1D1D);
             c.drawText(bRight, w * 0.93f, h * 0.89f, pText);
         }
+    }
+
+    // ---- 13. Минимал Типографика (ID 12) ----
+    private void drawMinimalTypo(Canvas c, int w, int h, float secProg, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF0A0A0D, 0xFF020000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, false);
+        boolean wDay = prefs.getBoolean(Prefs.KEY_W_DAYPROG, false);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        pText.setTextAlign(Paint.Align.CENTER);
+        pText.setTextSize(h * 0.036f);
+        pText.setColor(bCol(0xFF71717A, 0xFF6B1414, nb));
+        String top = wDay ? appendSep(dateUpper, dayProgressText()) : dateUpper;
+        c.drawText(top, w * 0.5f, h * 0.12f, pText);
+
+        pTextThin.setTextAlign(Paint.Align.CENTER);
+        pTextThin.setTextSize(h * 0.39f);
+        pTextThin.setColor(bCol(0xFFFAFAFA, 0xFFB91C1C, nb));
+        drawSmoothDigit(c, hStr, prevHStr, w * 0.5f, h * 0.48f, pTextThin, hrChangeUp, nowUp, h * 0.045f);
+        pTextThin.setColor(bCol(accent, 0xFFDC2626, nb));
+        drawSmoothDigit(c, mStr, prevMStr, w * 0.5f, h * 0.80f, pTextThin, minChangeUp, nowUp, h * 0.045f);
+
+        if (showSec) {
+            float barW = w * 0.34f;
+            pFill.setColor(bCol(0xFF27272A, 0xFF240707, nb));
+            c.drawRect(w * 0.5f - barW * 0.5f, h * 0.86f, w * 0.5f + barW * 0.5f, h * 0.866f, pFill);
+            pFill.setColor(bCol(accent, 0xFF991B1B, nb));
+            c.drawRect(w * 0.5f - barW * 0.5f, h * 0.86f, w * 0.5f - barW * 0.5f + barW * secProg, h * 0.866f, pFill);
+        }
+
+        int mCol = bCol(0xFF71717A, 0xFF7F1D1D, nb);
+        pText.setTextSize(h * 0.032f);
+        pText.setColor(mCol);
+        String bl = "";
+        if (wBat) bl = appendSep(bl, Math.round(smoothBat) + "%");
+        if (wTemp) bl = appendSep(bl, tempText());
+        if (wRam) bl = appendSep(bl, ramFreeMb + " МБ");
+        if (bl.length() > 0) { pText.setTextAlign(Paint.Align.LEFT); c.drawText(bl, w * 0.06f, h * 0.935f, pText); }
+        String br = "";
+        if (wWifi) br = appendSep(br, wifiLabel);
+        if (wLight) br = appendSep(br, luxText());
+        if (wOta) br = appendSep(br, otaBadge);
+        if (br.length() > 0) { pText.setTextAlign(Paint.Align.RIGHT); c.drawText(br, w * 0.94f, h * 0.935f, pText); }
+        if (wAlarm) drawAlarmLine(c, w * 0.94f, h * 0.12f, h * 0.034f, bCol(accent, 0xFFDC2626, nb), Paint.Align.RIGHT, prefs, true);
+    }
+
+    // ---- 14. Баухаус Геометрия (ID 13) ----
+    private void drawBauhausGeo(Canvas c, int w, int h, float hrS, float minS, float secS, int accent, float nb, SharedPreferences prefs) {
+        c.drawColor(bCol(0xFFF3EFE6, 0xFF040000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, false);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        float cx = w * 0.5f, cy = h * 0.5f, r = h * 0.43f;
+        pFill.setColor(bCol(0xFFFFFFFF, 0xFF0D0202, nb));
+        c.drawCircle(cx, cy, r, pFill);
+        pStroke.setStrokeWidth(4f);
+        pStroke.setColor(bCol(0xFF18181B, 0xFF450A0A, nb));
+        c.drawCircle(cx, cy, r, pStroke);
+
+        // Iconic Bauhaus geometric blocks at 12 / 3 / 6 / 9
+        pFill.setColor(bCol(0xFFE11D48, 0xFF991B1B, nb));
+        c.drawCircle(cx, cy - r * 0.72f, r * 0.085f, pFill);
+        pFill.setColor(bCol(0xFF2563EB, 0xFF7F1D1D, nb));
+        c.drawRect(cx + r * 0.63f, cy - r * 0.08f, cx + r * 0.80f, cy + r * 0.08f, pFill);
+        pFill.setColor(bCol(0xFFFACC15, 0xFFB91C1C, nb));
+        c.drawCircle(cx, cy + r * 0.72f, r * 0.085f, pFill);
+        pFill.setColor(bCol(0xFF18181B, 0xFF551111, nb));
+        c.drawRect(cx - r * 0.80f, cy - r * 0.08f, cx - r * 0.63f, cy + r * 0.08f, pFill);
+
+        int ink = bCol(0xFF18181B, 0xFF991B1B, nb);
+        int sub = bCol(0xFF52525B, 0xFF7F1D1D, nb);
+        pTextBold.setTextSize(h * 0.036f);
+        pTextBold.setColor(ink);
+        pTextBold.setTextAlign(Paint.Align.LEFT);
+        c.drawText(dateShort, w * 0.05f, h * 0.18f, pTextBold);
+        pText.setTextSize(h * 0.034f);
+        pText.setColor(sub);
+        if (wAlarm) drawAlarmLine(c, w * 0.05f, h * 0.50f, h * 0.036f, bCol(0xFFE11D48, 0xFFDC2626, nb), Paint.Align.LEFT, prefs, true);
+        if (wLight) c.drawText(luxText(), w * 0.05f, h * 0.74f, pText);
+        if (wOta) c.drawText(otaBadge, w * 0.05f, h * 0.88f, pText);
+
+        pText.setTextAlign(Paint.Align.RIGHT);
+        if (wBat) c.drawText("БАТ " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.18f, pText);
+        if (wTemp) c.drawText(tempText(), w * 0.95f, h * 0.34f, pText);
+        if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, h * 0.50f, pText);
+        if (wWifi) c.drawText(wifiLabel, w * 0.95f, h * 0.84f, pText);
+
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS,
+                bCol(0xFF18181B, 0xFFCC1F1F, nb),
+                bCol(0xFF27272A, 0xFFAA1919, nb),
+                bCol(0xFFE11D48, 0xFFDC2626, nb), showSec);
+    }
+
+    // ---- 15. Аналоговый Радар (ID 14) ----
+    private void drawAnalogRadar(Canvas c, int w, int h, float hrS, float minS, float secS, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF040D0A, 0xFF020000, nb));
+        int radCol = bCol(0xFF10B981, 0xFFDC2626, nb);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wLight = prefs.getBoolean(Prefs.KEY_W_LIGHT, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, false);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        float cx = w * 0.5f, cy = h * 0.5f, r = h * 0.43f;
+        // Concentric radar rings
+        pStroke.setStrokeWidth(1.4f);
+        pStroke.setColor(aCol(radCol, 55));
+        c.drawCircle(cx, cy, r, pStroke);
+        c.drawCircle(cx, cy, r * 0.68f, pStroke);
+        c.drawCircle(cx, cy, r * 0.36f, pStroke);
+        c.drawLine(cx - r, cy, cx + r, cy, pStroke);
+        c.drawLine(cx, cy - r, cx, cy + r, pStroke);
+
+        // Soft sweeping radar wedge (zero alloc)
+        float sweepAng = ((nowUp - startUptime) % 4000L) / 4000f * 360f - 90f;
+        rf.set(cx - r, cy - r, cx + r, cy + r);
+        pFill.setColor(aCol(radCol, nb > 0.5f ? 22 : 34));
+        c.drawArc(rf, sweepAng - 46f, 46f, true, pFill);
+        pFill.setColor(aCol(radCol, nb > 0.5f ? 42 : 68));
+        c.drawArc(rf, sweepAng - 10f, 10f, true, pFill);
+
+        drawTicks(c, cx, cy, r, radCol, aCol(radCol, 90), false);
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS,
+                bCol(0xFFD1FAE5, 0xFFCC1F1F, nb),
+                radCol,
+                bCol(0xFF34D399, 0xFF991B1B, nb), showSec);
+
+        // Digital mini readout at bottom center
+        pMono.setTextAlign(Paint.Align.CENTER);
+        pMono.setTextSize(h * 0.048f);
+        pMono.setColor(radCol);
+        c.drawText(hStr + ":" + mStr, cx, cy + r * 0.54f, pMono);
+
+        pMono.setTextSize(h * 0.032f);
+        pMono.setColor(aCol(radCol, 195));
+        pMono.setTextAlign(Paint.Align.LEFT);
+        c.drawText(dateShort, w * 0.05f, h * 0.14f, pMono);
+        if (wAlarm) drawAlarmLine(c, w * 0.05f, h * 0.50f, h * 0.034f, radCol, Paint.Align.LEFT, prefs, true);
+        if (wLight) c.drawText("СВЕТ " + luxText(), w * 0.05f, h * 0.72f, pMono);
+        if (wOta) c.drawText(otaBadge, w * 0.05f, h * 0.90f, pMono);
+
+        pMono.setTextAlign(Paint.Align.RIGHT);
+        if (wBat) c.drawText("БАТ " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.14f, pMono);
+        if (wTemp) c.drawText("ТЕМП " + tempText(), w * 0.95f, h * 0.32f, pMono);
+        if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, h * 0.50f, pMono);
+        if (wWifi) c.drawText(wifiLabel, w * 0.95f, h * 0.90f, pMono);
+    }
+
+    // ---- 16. Лунная Полночь (ID 15) ----
+    private void drawLunarMidnight(Canvas c, int w, int h, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF070B1A, 0xFF020000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean wDay = prefs.getBoolean(Prefs.KEY_W_DAYPROG, false);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        // Gently twinkling pre-allocated stars
+        double st = (nowUp - startUptime) / 1400.0;
+        int starCol = bCol(0xFFE2E8F0, 0xFF7F1D1D, nb);
+        for (int i = 0; i < STAR_X.length; i++) {
+            float tw = 0.25f + 0.75f * (float) (0.5 + 0.5 * Math.sin(st + STAR_P[i]));
+            pFill.setColor(aCol(starCol, Math.round(tw * (nb > 0.5f ? 90f : 190f))));
+            c.drawCircle(STAR_X[i] * w, STAR_Y[i] * h, STAR_R[i], pFill);
+        }
+
+        // Clean crescent moon on the left
+        float mx = w * 0.20f, my = h * 0.44f, mr = h * 0.17f;
+        pFill.setColor(aCol(bCol(0xFFFEF3C7, 0xFF991B1B, nb), nb > 0.5f ? 35 : 42));
+        c.drawCircle(mx, my, mr * 1.45f, pFill);
+        pFill.setColor(bCol(0xFFFEF3C7, 0xFFB91C1C, nb));
+        c.drawCircle(mx, my, mr, pFill);
+        pFill.setColor(bCol(0xFF070B1A, 0xFF020000, nb));
+        c.drawCircle(mx + mr * 0.38f, my - mr * 0.15f, mr * 0.88f, pFill);
+
+        // Crisp serif time on the right
+        pSerif.setTextAlign(Paint.Align.LEFT);
+        pSerif.setTextSize(h * 0.30f);
+        pSerif.setColor(bCol(0xFFF8FAFC, 0xFFCC1F1F, nb));
+        drawSmoothDigit(c, hStr + ":" + mStr, prevHStr + ":" + prevMStr, w * 0.39f, h * 0.54f, pSerif, Math.max(minChangeUp, hrChangeUp), nowUp, h * 0.04f);
+
+        pText.setTextAlign(Paint.Align.LEFT);
+        pText.setTextSize(h * 0.042f);
+        pText.setColor(bCol(0xFF94A3B8, 0xFF7F1D1D, nb));
+        c.drawText(wDay ? appendSep(dateUpper, weekBadge) : dateUpper, w * 0.39f, h * 0.26f, pText);
+        if (showSec) {
+            pText.setColor(bCol(0xFFFDE68A, 0xFF991B1B, nb));
+            c.drawText(sStr + " сек", w * 0.39f, h * 0.65f, pText);
+        }
+
+        int bot = bCol(0xFF64748B, 0xFF6B1414, nb);
+        pText.setTextSize(h * 0.034f);
+        pText.setColor(bot);
+        if (wAlarm) drawAlarmLine(c, w * 0.06f, h * 0.89f, h * 0.034f, bCol(0xFFFDE68A, 0xFFDC2626, nb), Paint.Align.LEFT, prefs, true);
+        String mid = "";
+        if (wBat) mid = appendSep(mid, Math.round(smoothBat) + "%");
+        if (wRam) mid = appendSep(mid, ramFreeMb + " МБ");
+        if (mid.length() > 0) { pText.setTextAlign(Paint.Align.CENTER); pText.setColor(bot); c.drawText(mid, w * 0.5f, h * 0.89f, pText); }
+        String rt = "";
+        if (wWifi) rt = appendSep(rt, wifiLabel);
+        if (wOta) rt = appendSep(rt, otaBadge);
+        if (rt.length() > 0) { pText.setTextAlign(Paint.Align.RIGHT); pText.setColor(bot); c.drawText(rt, w * 0.94f, h * 0.89f, pText); }
+    }
+
+    // ---- 17. Станция Киото (ID 16) ----
+    private void drawKyotoStation(Canvas c, int w, int h, float secProg, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF14110F, 0xFF030000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, false);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        int vermilion = bCol(0xFFDC2626, 0xFF991B1B, nb);
+        int paper = bCol(0xFFF5EFE6, 0xFFCC1F1F, nb);
+        int muted = bCol(0xFFA8A29E, 0xFF7F1D1D, nb);
+
+        // Signature vertical vermilion marker bar
+        pFill.setColor(vermilion);
+        c.drawRect(w * 0.08f, h * 0.16f, w * 0.095f, h * 0.82f, pFill);
+
+        pTextBold.setTextAlign(Paint.Align.LEFT);
+        pTextBold.setTextSize(h * 0.044f);
+        pTextBold.setColor(vermilion);
+        c.drawText(dateUpper, w * 0.13f, h * 0.22f, pTextBold);
+
+        pTextBold.setTextSize(h * 0.44f);
+        pTextBold.setColor(paper);
+        drawSmoothDigit(c, hStr + ":" + mStr, prevHStr + ":" + prevMStr, w * 0.125f, h * 0.66f, pTextBold, Math.max(minChangeUp, hrChangeUp), nowUp, h * 0.05f);
+
+        if (showSec) {
+            pFill.setColor(bCol(0xFF292524, 0xFF240707, nb));
+            c.drawRect(w * 0.13f, h * 0.74f, w * 0.88f, h * 0.752f, pFill);
+            pFill.setColor(vermilion);
+            c.drawRect(w * 0.13f, h * 0.74f, w * (0.13f + 0.75f * secProg), h * 0.752f, pFill);
+        }
+
+        pText.setTextSize(h * 0.036f);
+        pText.setColor(muted);
+        String bl = "";
+        if (wBat) bl = appendSep(bl, "ЗАРЯД " + Math.round(smoothBat) + "%");
+        if (wTemp) bl = appendSep(bl, tempText());
+        if (wRam) bl = appendSep(bl, "ОЗУ " + ramFreeMb + " МБ");
+        if (bl.length() > 0) { pText.setTextAlign(Paint.Align.LEFT); c.drawText(bl, w * 0.13f, h * 0.84f, pText); }
+        String br = "";
+        if (wWifi) br = appendSep(br, wifiLabel);
+        if (wOta) br = appendSep(br, otaBadge);
+        if (br.length() > 0) { pText.setTextAlign(Paint.Align.RIGHT); c.drawText(br, w * 0.88f, h * 0.84f, pText); }
+        if (wAlarm) drawAlarmLine(c, w * 0.88f, h * 0.22f, h * 0.040f, paper, Paint.Align.RIGHT, prefs, true);
+    }
+
+    // ---- 18. Неон Трубка (ID 17) ----
+    private void drawNeonTube(Canvas c, int w, int h, float secProg, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF06060C, 0xFF020000, nb));
+        int glowCol = bCol(accent, 0xFFDC2626, nb);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        // Layered rounded neon frame (zero blur allocation!)
+        rf.set(w * 0.05f, h * 0.10f, w * 0.95f, h * 0.90f);
+        pStroke.setStrokeWidth(10f);
+        pStroke.setColor(aCol(glowCol, 28));
+        c.drawRoundRect(rf, 28f, 28f, pStroke);
+        pStroke.setStrokeWidth(4f);
+        pStroke.setColor(aCol(glowCol, 72));
+        c.drawRoundRect(rf, 28f, 28f, pStroke);
+        pStroke.setStrokeWidth(1.8f);
+        pStroke.setColor(glowCol);
+        c.drawRoundRect(rf, 28f, 28f, pStroke);
+
+        float cAlpha = computeColonAlpha(prefs);
+        float cy = h * 0.59f;
+        pTextBold.setTextAlign(Paint.Align.CENTER);
+        pTextBold.setTextSize(h * 0.42f);
+
+        // Outer neon halo pass + crisp bright core
+        pTextBold.setColor(aCol(glowCol, 65));
+        c.drawText(hStr, w * 0.30f, cy + 2f, pTextBold);
+        c.drawText(mStr, w * 0.70f, cy + 2f, pTextBold);
+        pTextBold.setColor(bCol(0xFFFFFFFF, 0xFFFFB4B4, nb));
+        drawSmoothDigit(c, hStr, prevHStr, w * 0.30f, cy, pTextBold, hrChangeUp, nowUp, h * 0.05f);
+        drawSmoothDigit(c, mStr, prevMStr, w * 0.70f, cy, pTextBold, minChangeUp, nowUp, h * 0.05f);
+        pTextBold.setColor(aCol(glowCol, Math.round(255 * cAlpha)));
+        c.drawText(":", w * 0.50f, cy - h * 0.025f, pTextBold);
+
+        if (showSec) {
+            pFill.setColor(aCol(glowCol, 45));
+            c.drawRect(w * 0.14f, h * 0.73f, w * 0.86f, h * 0.742f, pFill);
+            pFill.setColor(glowCol);
+            c.drawRect(w * 0.14f, h * 0.73f, w * (0.14f + 0.72f * secProg), h * 0.742f, pFill);
+        }
+
+        pMono.setTextSize(h * 0.034f);
+        pMono.setColor(aCol(glowCol, 195));
+        pMono.setTextAlign(Paint.Align.LEFT);
+        c.drawText(dateUpper, w * 0.09f, h * 0.19f, pMono);
+        if (wAlarm) drawAlarmLine(c, w * 0.91f, h * 0.19f, h * 0.034f, glowCol, Paint.Align.RIGHT, prefs, true);
+
+        String foot = "";
+        if (wBat) foot = appendSep(foot, "БАТ " + Math.round(smoothBat) + "%");
+        if (wRam) foot = appendSep(foot, "ОЗУ " + ramFreeMb + " МБ");
+        if (wWifi) foot = appendSep(foot, wifiLabel);
+        if (wOta) foot = appendSep(foot, otaBadge);
+        if (foot.length() > 0) {
+            pMono.setTextAlign(Paint.Align.CENTER);
+            pMono.setTextSize(fitTextSize(pMono, foot, h * 0.032f, w * 0.76f, h * 0.022f));
+            c.drawText(foot, w * 0.5f, h * 0.84f, pMono);
+        }
+    }
+
+    // ---- 19. Авиационный Прибор (ID 18) ----
+    private void drawAviationDial(Canvas c, int w, int h, float hrS, float minS, float secS, int accent, float nb, SharedPreferences prefs) {
+        c.drawColor(bCol(0xFF0A0F14, 0xFF020000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, true);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        float cx = w * 0.5f, cy = h * 0.50f, r = h * 0.42f;
+        int bezel = bCol(0xFF334155, 0xFF330C0C, nb);
+        int lum = bCol(0xFFBEF264, 0xFFCC1F1F, nb);
+
+        // Cockpit bezel & dial
+        pFill.setColor(bCol(0xFF0F172A, 0xFF090101, nb));
+        c.drawCircle(cx, cy, r, pFill);
+        pStroke.setStrokeWidth(6f);
+        pStroke.setColor(bezel);
+        c.drawCircle(cx, cy, r, pStroke);
+
+        // Horizon pitch ticks
+        pStroke.setStrokeWidth(1.5f);
+        pStroke.setColor(aCol(bCol(0xFF38BDF8, 0xFF7F1D1D, nb), 90));
+        c.drawLine(cx - r * 0.5f, cy, cx + r * 0.5f, cy, pStroke);
+        c.drawLine(cx - r * 0.25f, cy - r * 0.16f, cx + r * 0.25f, cy - r * 0.16f, pStroke);
+        c.drawLine(cx - r * 0.25f, cy + r * 0.16f, cx + r * 0.25f, cy + r * 0.16f, pStroke);
+
+        drawTicks(c, cx, cy, r, lum, bCol(0xFF475569, 0xFF450A0A, nb), false);
+
+        // Cardinal compass labels
+        pTextBold.setTextAlign(Paint.Align.CENTER);
+        pTextBold.setTextSize(r * 0.16f);
+        pTextBold.setColor(lum);
+        c.drawText("12", cx, cy - r * 0.68f, pTextBold);
+        c.drawText("6", cx, cy + r * 0.78f, pTextBold);
+        c.drawText("3", cx + r * 0.72f, cy + r * 0.06f, pTextBold);
+        c.drawText("9", cx - r * 0.72f, cy + r * 0.06f, pTextBold);
+
+        drawAnalogHands(c, cx, cy, r, hrS, minS, secS, lum, lum, bCol(0xFFF97316, 0xFF991B1B, nb), showSec);
+
+        // Avionics corner badges
+        int txtCol = bCol(0xFF94A3B8, 0xFF7F1D1D, nb);
+        pMono.setTextSize(h * 0.032f);
+        pMono.setColor(txtCol);
+        pMono.setTextAlign(Paint.Align.LEFT);
+        c.drawText(dateShort, w * 0.05f, h * 0.16f, pMono);
+        if (wAlarm) drawAlarmLine(c, w * 0.05f, h * 0.50f, h * 0.034f, bCol(0xFFF97316, 0xFFDC2626, nb), Paint.Align.LEFT, prefs, true);
+        if (wOta) c.drawText(otaBadge, w * 0.05f, h * 0.88f, pMono);
+
+        pMono.setTextAlign(Paint.Align.RIGHT);
+        if (wBat) c.drawText("БАТ " + Math.round(smoothBat) + "%", w * 0.95f, h * 0.16f, pMono);
+        if (wTemp) c.drawText("ТЕМП " + tempText(), w * 0.95f, h * 0.34f, pMono);
+        if (wRam) c.drawText("ОЗУ " + ramFreeMb + " МБ", w * 0.95f, h * 0.52f, pMono);
+        if (wWifi) c.drawText(wifiLabel, w * 0.95f, h * 0.88f, pMono);
+    }
+
+    // ---- 20. Стекло Градиент (ID 19) ----
+    private void drawGlassGradient(Canvas c, int w, int h, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF0A0C16, 0xFF030000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        double t = (nowUp - startUptime) / 4800.0;
+        if (nb < 0.98f) {
+            pBitmap.setAlpha(Math.round((1f - nb) * 255f));
+            if (orbWarm != null) {
+                float x1 = (float) (Math.sin(t) * w * 0.18);
+                srcR.set(0, 0, orbWarm.getWidth(), orbWarm.getHeight());
+                dstR.set((int) (x1 - w * 0.05f), (int) (-h * 0.1f), (int) (x1 + w * 0.78f), (int) (h * 0.95f));
+                c.drawBitmap(orbWarm, srcR, dstR, pBitmap);
+            }
+            if (orbCool != null) {
+                float x2 = (float) (Math.cos(t * 0.8) * w * 0.18);
+                srcR.set(0, 0, orbCool.getWidth(), orbCool.getHeight());
+                dstR.set((int) (x2 + w * 0.25f), (int) (h * 0.05f), (int) (x2 + w * 1.08f), (int) (h * 1.1f));
+                c.drawBitmap(orbCool, srcR, dstR, pBitmap);
+            }
+        }
+        pBitmap.setAlpha(255);
+
+        // Floating visionOS glass card
+        rf.set(w * 0.12f, h * 0.16f, w * 0.88f, h * 0.84f);
+        pFill.setColor(bCol(0x28FFFFFF, 0x227F1D1D, nb));
+        c.drawRoundRect(rf, 36f, 36f, pFill);
+        pStroke.setStrokeWidth(1.5f);
+        pStroke.setColor(bCol(0x55FFFFFF, 0x55991B1B, nb));
+        c.drawRoundRect(rf, 36f, 36f, pStroke);
+
+        pText.setTextAlign(Paint.Align.CENTER);
+        pText.setTextSize(h * 0.044f);
+        pText.setColor(bCol(0xDCF8FAFC, 0xFF991B1B, nb));
+        c.drawText(dateUpper, w * 0.5f, h * 0.29f, pText);
+
+        pTextBold.setTextAlign(Paint.Align.CENTER);
+        pTextBold.setTextSize(h * 0.34f);
+        pTextBold.setColor(bCol(0xFFFFFFFF, 0xFFCC1F1F, nb));
+        drawSmoothDigit(c, hStr + ":" + mStr, prevHStr + ":" + prevMStr, w * 0.5f, h * 0.62f, pTextBold, Math.max(minChangeUp, hrChangeUp), nowUp, h * 0.045f);
+        if (showSec) {
+            pText.setTextSize(h * 0.044f);
+            pText.setColor(bCol(0xBBFFFFFF, 0xFF7F1D1D, nb));
+            c.drawText(sStr + " сек", w * 0.5f, h * 0.72f, pText);
+        }
+
+        String row = "";
+        if (wBat) row = appendSep(row, "БАТ " + Math.round(smoothBat) + "%");
+        if (wRam) row = appendSep(row, "ОЗУ " + ramFreeMb + " МБ");
+        if (wWifi) row = appendSep(row, wifiLabel);
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            row = appendSep(row, alOn ? ("БУД " + two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30))) : "БУД ВЫКЛ");
+        }
+        if (wOta) row = appendSep(row, otaBadge);
+        if (row.length() > 0) {
+            pText.setTextSize(fitTextSize(pText, row, h * 0.032f, w * 0.70f, h * 0.022f));
+            pText.setColor(bCol(0xCCF8FAFC, 0xFF7F1D1D, nb));
+            c.drawText(row, w * 0.5f, h * 0.80f, pText);
+        }
+    }
+
+    // ---- 21. Сканди Утро (ID 20) ----
+    private void drawNordicMorning(Canvas c, int w, int h, float secProg, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF1A1D21, 0xFF030000, nb));
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wTemp = prefs.getBoolean(Prefs.KEY_W_TEMP, true);
+        boolean wDay = prefs.getBoolean(Prefs.KEY_W_DAYPROG, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        // Left airy editorial time column
+        pText.setTextAlign(Paint.Align.LEFT);
+        pText.setTextSize(h * 0.044f);
+        pText.setColor(bCol(0xFF9CA3AF, 0xFF7F1D1D, nb));
+        c.drawText(dateUpper, w * 0.06f, h * 0.16f, pText);
+
+        pTextBold.setTextAlign(Paint.Align.LEFT);
+        pTextBold.setTextSize(h * 0.40f);
+        pTextBold.setColor(bCol(0xFFF3F4F6, 0xFFCC1F1F, nb));
+        drawSmoothDigit(c, hStr, prevHStr, w * 0.055f, h * 0.50f, pTextBold, hrChangeUp, nowUp, h * 0.045f);
+        pTextBold.setColor(bCol(0xFF6EE7B7, 0xFF991B1B, nb));
+        drawSmoothDigit(c, mStr, prevMStr, w * 0.055f, h * 0.84f, pTextBold, minChangeUp, nowUp, h * 0.045f);
+
+        if (showSec) {
+            pFill.setColor(bCol(0xFF2B3138, 0xFF240707, nb));
+            c.drawRect(w * 0.06f, h * 0.90f, w * 0.45f, h * 0.912f, pFill);
+            pFill.setColor(bCol(0xFF6EE7B7, 0xFF991B1B, nb));
+            c.drawRect(w * 0.06f, h * 0.90f, w * (0.06f + 0.39f * secProg), h * 0.912f, pFill);
+        }
+
+        // Right calm vertical tinted status cards
+        int n = 0;
+        if (wBat) { tmpLbls[n] = "БАТАРЕЯ"; tmpVals[n] = Math.round(smoothBat) + "%"; tmpCols[n] = bCol(0xFF23302B, 0xFF1A0404, nb); tmpFgs[n] = bCol(0xFF6EE7B7, 0xFFCC1F1F, nb); n++; }
+        if (wAlarm) {
+            boolean alOn = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
+            tmpLbls[n] = "БУДИЛЬНИК"; tmpVals[n] = alOn ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "Выкл";
+            tmpCols[n] = bCol(0xFF2F2820, 0xFF1E0505, nb); tmpFgs[n] = bCol(0xFFFCD34D, 0xFFDC2626, nb); n++;
+        }
+        if (wRam) { tmpLbls[n] = "ПАМЯТЬ"; tmpVals[n] = ramFreeMb + " МБ"; tmpCols[n] = bCol(0xFF222834, 0xFF180404, nb); tmpFgs[n] = bCol(0xFF93C5FD, 0xFFB91C1C, nb); n++; }
+        if (wWifi) { tmpLbls[n] = "СЕТЬ"; tmpVals[n] = wifiLabel; tmpCols[n] = bCol(0xFF282633, 0xFF1A0404, nb); tmpFgs[n] = bCol(0xFFC4B5FD, 0xFFB91C1C, nb); n++; }
+        if (wTemp && n < 5) { tmpLbls[n] = "ТЕМП."; tmpVals[n] = tempText(); tmpCols[n] = bCol(0xFF332325, 0xFF1F0505, nb); tmpFgs[n] = bCol(0xFFFDA4AF, 0xFFB91C1C, nb); n++; }
+        if (wDay && n < 5) { tmpLbls[n] = "НЕДЕЛЯ"; tmpVals[n] = weekBadge; tmpCols[n] = bCol(0xFF242B30, 0xFF170404, nb); tmpFgs[n] = bCol(0xFFE5E7EB, 0xFF991B1B, nb); n++; }
+
+        if (n > 0) {
+            float rx = w * 0.52f, rw = w * 0.42f, ry0 = h * 0.12f, rh = h * 0.78f, gap = h * 0.025f;
+            float ch = (rh - gap * (n - 1)) / n;
+            for (int i = 0; i < n; i++) {
+                float y = ry0 + i * (ch + gap);
+                rf.set(rx, y, rx + rw, y + ch);
+                pFill.setColor(tmpCols[i]);
+                c.drawRoundRect(rf, 18f, 18f, pFill);
+                pText.setTextAlign(Paint.Align.LEFT);
+                pText.setTextSize(fitTextSize(pText, tmpLbls[i], Math.min(ch * 0.30f, 18f), rw * 0.42f, 10f));
+                pText.setColor(bCol(0xFFCBD5E1, 0xFF7F1D1D, nb));
+                c.drawText(tmpLbls[i], rx + 20f, y + ch * 0.60f, pText);
+                pTextBold.setTextAlign(Paint.Align.RIGHT);
+                pTextBold.setTextSize(fitTextSize(pTextBold, tmpVals[i], Math.min(ch * 0.40f, 24f), rw * 0.48f, 11f));
+                pTextBold.setColor(tmpFgs[i]);
+                c.drawText(tmpVals[i], rx + rw - 20f, y + ch * 0.63f, pTextBold);
+            }
+        }
+    }
+
+    // ---- 22. Винтаж Никси (ID 21) ----
+    private void drawVintageNixie(Canvas c, int w, int h, int accent, float nb, SharedPreferences prefs, long nowUp) {
+        c.drawColor(bCol(0xFF0A0604, 0xFF020000, nb));
+        int tubeGlow = bCol(0xFFFF6B00, 0xFFDC2626, nb);
+        int tubeCore = bCol(0xFFFFE0A3, 0xFFCC1F1F, nb);
+        boolean wBat = prefs.getBoolean(Prefs.KEY_W_BATTERY, true);
+        boolean wRam = prefs.getBoolean(Prefs.KEY_W_RAM, true);
+        boolean wWifi = prefs.getBoolean(Prefs.KEY_W_WIFI, true);
+        boolean wAlarm = prefs.getBoolean(Prefs.KEY_W_ALARM, true);
+        boolean wOta = prefs.getBoolean(Prefs.KEY_W_OTA, true);
+        boolean showSec = prefs.getBoolean(Prefs.KEY_SHOW_SECONDS, true);
+
+        // 4 glass nixie capsules for HH MM (+ optional small SS)
+        float count = showSec ? 5.2f : 4f;
+        float gap = w * 0.022f;
+        float tw = Math.min(w * 0.17f, (w * 0.86f - gap * 4) / count);
+        float th = h * 0.56f;
+        float startX = (w - (tw * 4 + gap * 3.5f)) * 0.5f;
+        float ty = h * 0.22f;
+
+        char[] digits = new char[]{hStr.charAt(0), hStr.charAt(1), mStr.charAt(0), mStr.charAt(1)};
+        for (int i = 0; i < 4; i++) {
+            float x = startX + i * (tw + gap) + (i >= 2 ? gap * 0.5f : 0f);
+            rf.set(x, ty, x + tw, ty + th);
+            pFill.setColor(bCol(0xFF1A0F08, 0xFF0F0202, nb));
+            c.drawRoundRect(rf, tw * 0.26f, tw * 0.26f, pFill);
+            pStroke.setStrokeWidth(2f);
+            pStroke.setColor(bCol(0xFF4A2E1A, 0xFF3A0C0C, nb));
+            c.drawRoundRect(rf, tw * 0.26f, tw * 0.26f, pStroke);
+
+            // Subtle cathode mesh lines
+            pStroke.setStrokeWidth(0.9f);
+            pStroke.setColor(aCol(bCol(0xFFFF8C3A, 0xFF7F1D1D, nb), 26));
+            for (int g = 1; g <= 5; g++) {
+                float gy = ty + th * (g / 6f);
+                c.drawLine(x + 8f, gy, x + tw - 8f, gy, pStroke);
+            }
+
+            // Warm nixie halo + bright filament digit
+            String d = Character.toString(digits[i]);
+            pTextBold.setTextAlign(Paint.Align.CENTER);
+            pTextBold.setTextSize(th * 0.66f);
+            pTextBold.setColor(aCol(tubeGlow, 90));
+            c.drawText(d, x + tw * 0.5f, ty + th * 0.72f + 2f, pTextBold);
+            pTextBold.setColor(tubeCore);
+            c.drawText(d, x + tw * 0.5f, ty + th * 0.72f, pTextBold);
+        }
+
+        // Top & bottom warm brass metadata
+        pText.setTextSize(h * 0.036f);
+        pText.setColor(bCol(0xFFA87854, 0xFF7F1D1D, nb));
+        pText.setTextAlign(Paint.Align.LEFT);
+        c.drawText(dateUpper, w * 0.07f, h * 0.12f, pText);
+        if (wAlarm) drawAlarmLine(c, w * 0.93f, h * 0.12f, h * 0.036f, tubeGlow, Paint.Align.RIGHT, prefs, true);
+
+        if (showSec) {
+            pMono.setTextAlign(Paint.Align.CENTER);
+            pMono.setTextSize(h * 0.044f);
+            pMono.setColor(tubeGlow);
+            c.drawText(sStr + " сек", w * 0.5f, h * 0.855f, pMono);
+        }
+        pText.setTextSize(h * 0.033f);
+        pText.setColor(bCol(0xFFA87854, 0xFF6B1414, nb));
+        String bl = "";
+        if (wBat) bl = appendSep(bl, "БАТ " + Math.round(smoothBat) + "%");
+        if (wRam) bl = appendSep(bl, "ОЗУ " + ramFreeMb + " МБ");
+        if (bl.length() > 0) { pText.setTextAlign(Paint.Align.LEFT); c.drawText(bl, w * 0.07f, h * 0.91f, pText); }
+        String br = "";
+        if (wWifi) br = appendSep(br, wifiLabel);
+        if (wOta) br = appendSep(br, otaBadge);
+        if (br.length() > 0) { pText.setTextAlign(Paint.Align.RIGHT); c.drawText(br, w * 0.93f, h * 0.91f, pText); }
     }
 
     // ---- Top-center Frosted-Glass Connection Status Pill (blinks softly when offline) ----
@@ -1674,7 +2295,7 @@ public class ClockCanvasView extends View {
     }
 
     private String luxText() {
-        return lightLux >= 0f ? Math.round(lightLux) + " lx" : "— lx";
+        return lightLux >= 0f ? Math.round(lightLux) + " лк" : "— лк";
     }
 
     private String appendSep(String base, String part) {
@@ -1711,7 +2332,7 @@ public class ClockCanvasView extends View {
         boolean on = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
         String txt = on
                 ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30))
-                : (showOffRu ? "Выкл" : "OFF");
+                : (showOffRu ? "Выкл" : "ВЫКЛ");
         pText.setTextSize(textSize);
         pText.setColor(col);
         pText.setTextAlign(align);

@@ -20,6 +20,7 @@ public class BootReceiver extends BroadcastReceiver {
         AlarmHelper.scheduleAlarm(context);
         AlarmHelper.scheduleOtaCheck(context);
         AlarmHelper.scheduleWatchdog(context);
+        ClockSyncService.ensureStarted(context);
 
         if (isBoot) {
             ClockLogger.log(context, "boot", "ok", "Телефон загружен", "Запуск S660 Clock после перезагрузки");

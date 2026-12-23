@@ -322,6 +322,7 @@ public class MainActivity extends Activity implements SensorEventListener {
         AlarmHelper.scheduleAlarm(this);
         AlarmHelper.scheduleOtaCheck(this);
         AlarmHelper.scheduleWatchdog(this);
+        ClockSyncService.ensureStarted(this);
 
         evaluateModesAndBrightness(true);
         hideSystemUI();

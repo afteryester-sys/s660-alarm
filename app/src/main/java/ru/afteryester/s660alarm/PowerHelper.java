@@ -121,9 +121,9 @@ public class PowerHelper {
                     }
                 } catch (Exception ignored) {}
                 if (!isOn) {
-                    runRootCmd("input keyevent 224", 4000L);
+                    // Android 4.4.2 (KitKat) does not have keyevent 224 (WAKEUP); keyevent 26 toggles screen on cleanly when asleep
+                    runRootCmd("input keyevent 26", 4000L);
                 }
-                runRootCmd("wm dismiss-keyguard 2>/dev/null || true", 3000L);
             }
         }).start();
     }

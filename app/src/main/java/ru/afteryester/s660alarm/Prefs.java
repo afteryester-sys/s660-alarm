@@ -89,42 +89,57 @@ public class Prefs {
             "https://afteryester.ru/s660-alarm/version.json";
     public static final String DEFAULT_SITE_BASE = "https://afteryester.ru";
 
-    public static final int FACE_COUNT = 12;
+    public static final int FACE_COUNT = 22;
 
     public static final String[] FACE_NAMES = new String[] {
-            "Apple StandBy Duo",
-            "Apple Modular Ultra",
-            "Apple California",
-            "Apple Chronograph Pro",
-            "Google Material You",
-            "Google Concentric",
-            "Nothing Dot-Matrix",
-            "Braun Classic",
-            "Retro Flip Clock",
-            "Cyber HUD",
-            "Aurora Glass",
-            "Night Ember"
+            "Стендбай Дуо",
+            "Модуль Ультра",
+            "Калифорния",
+            "Хронограф Про",
+            "Материалы Ю",
+            "Концентрик",
+            "Точки Матрица",
+            "Браун Классика",
+            "Ретро Флип",
+            "Кибер Прибор",
+            "Северное Сияние",
+            "Ночной Уголь",
+            "Минимал Типографика",
+            "Баухаус Геометрия",
+            "Аналоговый Радар",
+            "Лунная Полночь",
+            "Станция Киото",
+            "Неон Трубка",
+            "Авиационный Прибор",
+            "Стекло Градиент",
+            "Сканди Утро",
+            "Винтаж Никси"
     };
 
     public static final String[] FACE_CATEGORIES = new String[] {
-            "Apple", "Apple", "Apple", "Apple",
-            "Google", "Google",
+            "Эппл", "Эппл", "Эппл", "Эппл",
+            "Гугл", "Гугл",
             "Минимал", "Минимал",
-            "Ретро", "HUD",
-            "Apple", "Минимал"
+            "Ретро", "Приборы",
+            "Эппл", "Минимал",
+            "Минимал", "Минимал",
+            "Приборы", "Минимал",
+            "Ретро", "Приборы",
+            "Приборы", "Эппл",
+            "Гугл", "Ретро"
     };
 
     public static final int[] ACCENT_COLORS = new int[] {
-            0xFF00E5FF, // Cyan
-            0xFFFF9F0A, // Amber (Apple StandBy)
-            0xFF30D158, // Mint
-            0xFFFF6B81, // Coral
-            0xFFD71921, // Nothing Red
-            0xFF8AB4F8  // Google Pixel Blue
+            0xFF00E5FF, // Циан
+            0xFFFF9F0A, // Янтарь
+            0xFF30D158, // Мята
+            0xFFFF6B81, // Коралл
+            0xFFD71921, // Красный
+            0xFF8AB4F8  // Синий
     };
 
     public static final String[] ACCENT_NAMES = new String[] {
-            "Cyan", "Amber", "Mint", "Coral", "Red", "Pixel"
+            "Циан", "Янтарь", "Мята", "Коралл", "Красный", "Синий"
     };
 
     public static SharedPreferences get(Context c) {
@@ -164,7 +179,7 @@ public class Prefs {
     }
 
     public static List<Integer> getEnabledFaces(Context c) {
-        String csv = get(c).getString(KEY_ENABLED_FACES, "0,1,2,3,4,5,6,7,8,9,10,11");
+        String csv = get(c).getString(KEY_ENABLED_FACES, "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21");
         List<Integer> list = new ArrayList<Integer>();
         Set<Integer> seen = new HashSet<Integer>();
         if (csv != null) {

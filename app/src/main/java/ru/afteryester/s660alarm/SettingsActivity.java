@@ -547,7 +547,7 @@ public class SettingsActivity extends Activity {
         subBg.setStroke(1, 0xFF28344B);
         subRow.setBackground(subBg);
         subRow.setPadding(4, 4, 4, 4);
-        String[] subNames = new String[] { "Стили (12)", "Виджеты (10)", "Будильники" };
+        String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (10)", "Будильники" };
         for (int i = 0; i < subNames.length; i++) {
             final int sIdx = i;
             boolean act = (facesSubTab == i);
@@ -582,8 +582,8 @@ public class SettingsActivity extends Activity {
         catScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        String[] cats = new String[]{"ALL", "Apple", "Google", "Минимал", "Ретро", "HUD"};
-        String[] labels = new String[]{"Все", "Apple", "Google", "Минимал", "Ретро", "HUD"};
+        String[] cats = new String[]{"ALL", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
+        String[] labels = new String[]{"Все", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
         for (int i = 0; i < cats.length; i++) {
             final String cat = cats[i];
             boolean act = cat.equals(selectedCat);
