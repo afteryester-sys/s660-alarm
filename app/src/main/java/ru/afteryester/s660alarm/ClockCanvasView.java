@@ -1561,36 +1561,84 @@ public class ClockCanvasView extends View {
         }
     }
 
-    // ---- Connection Status Overlay (crossed Wi-Fi / offline phone indicator) ----
+    // ---- Top-center Frosted-Glass Connection Status Pill (blinks softly when offline) ----
     private void drawConnectionOverlay(Canvas c, int w, int h, float nb, long nowUp) {
         boolean showWifiErr = !wifiConnected;
         boolean showSiteErr = sitePaired && !siteOnline;
         if (!showWifiErr && !showSiteErr) return;
 
-        float x = w * 0.96f;
-        float y = h * 0.055f;
-        double pulsePhase = (nowUp % 2000L) / 2000.0;
-        float pulse = 0.65f + 0.35f * (float) Math.sin(pulsePhase * Math.PI * 2.0);
-        int errCol = aCol(siteHealing ? 0xFFF59E0B : 0xFFEF4444, Math.round((nb > 0.5f ? 190 : 235) * pulse));
+        // Smooth 1.5s breathing/blink cycle so loss of connection is clearly visible yet calm
+        double blinkPhase = (nowUp % 1500L) / 1500.0;
+        float blink = 0.42f + 0.58f * (float) (0.5 + 0.5 * Math.cos(blinkPhase * Math.PI * 2.0));
+        int baseCol = siteHealing ? 0xFFF59E0B : 0xFFEF4444;
+        int iconCol = aCol(baseCol, Math.round((nb > 0.5f ? 210 : 255) * (0.55f + 0.45f * blink)));
+        int txtCol = aCol(nb > 0.5f ? 0xFFFECACA : 0xFFF8FAFC, Math.round(180 + 75 * blink));
+        int borderCol = aCol(baseCol, Math.round((nb > 0.5f ? 150 : 200) * blink));
 
-        float pillW = (showWifiErr && showSiteErr) ? 74f : 42f;
-        float pillH = 30f;
-        rf.set(x - pillW, y - pillH * 0.5f, x, y + pillH * 0.5f);
-        pFill.setColor(nb > 0.5f ? 0x991A0404 : 0xAA0F172A);
-        c.drawRoundRect(rf, 15f, 15f, pFill);
+        String label;
+        if (siteHealing) label = "Переподкл.";
+        else if (showWifiErr && showSiteErr) label = "Нет Wi-Fi и связи";
+        else if (showWifiErr) label = "Нет Wi-Fi";
+        else label = "Нет связи";
+
+        float textSize = Math.max(13f, Math.min(16f, h * 0.030f));
+        pTextBold.setTextSize(textSize);
+        pTextBold.setTextAlign(Paint.Align.LEFT);
+        float txtW = pTextBold.measureText(label);
+
+        float iconsW = (showWifiErr && showSiteErr) ? 42f : 22f;
+        float pillH = Math.max(30f, h * 0.062f);
+        float pillW = iconsW + 10f + txtW + 30f;
+        float cx = w * 0.5f;
+        float cy = Math.max(pillH * 0.5f + 8f, h * 0.052f);
+        float left = cx - pillW * 0.5f;
+        float top = cy - pillH * 0.5f;
+        float rad = pillH * 0.5f;
+
+        // Soft outer glowing halo behind glass pill (subtle depth)
+        rf.set(left - 5f, top - 4f, left + pillW + 5f, top + pillH + 5f);
+        pFill.setColor(aCol(baseCol, Math.round((nb > 0.5f ? 42 : 62) * blink)));
+        c.drawRoundRect(rf, rad + 5f, rad + 5f, pFill);
+
+        // Dark translucent backdrop shadow
+        rf.set(left - 1f, top + 2f, left + pillW + 1f, top + pillH + 3f);
+        pFill.setColor(0x55000000);
+        c.drawRoundRect(rf, rad, rad, pFill);
+
+        // Frosted-glass capsule base
+        rf.set(left, top, left + pillW, top + pillH);
+        pFill.setColor(nb > 0.5f ? 0xD41B0505 : 0xCC0D1628);
+        c.drawRoundRect(rf, rad, rad, pFill);
+
+        // Upper glass sheen highlight band (gives crisp liquid-glass look on API 19!)
+        c.save();
+        c.clipRect(left + 2f, top + 1f, left + pillW - 2f, cy + 1f);
+        rf.set(left + 1f, top + 1f, left + pillW - 1f, top + pillH - 1f);
+        pFill.setColor(nb > 0.5f ? 0x18FFFFFF : 0x22FFFFFF);
+        c.drawRoundRect(rf, rad, rad, pFill);
+        c.restore();
+
+        // Crisp glowing glass rim border
+        rf.set(left, top, left + pillW, top + pillH);
         pStroke.setStrokeWidth(1.4f);
-        pStroke.setColor(errCol);
-        c.drawRoundRect(rf, 15f, 15f, pStroke);
+        pStroke.setColor(borderCol);
+        c.drawRoundRect(rf, rad, rad, pStroke);
 
-        float cx = x - pillW * 0.5f;
+        // Icons on the left inside capsule
+        float ix = left + 16f;
         if (showWifiErr && showSiteErr) {
-            drawCrossedWifiIcon(c, x - 52f, y, 18f, errCol);
-            drawOfflinePhoneIcon(c, x - 20f, y, 16f, errCol);
+            drawCrossedWifiIcon(c, ix + 8f, cy, 17f, iconCol);
+            drawOfflinePhoneIcon(c, ix + 29f, cy, 15f, iconCol);
         } else if (showWifiErr) {
-            drawCrossedWifiIcon(c, cx, y, 19f, errCol);
+            drawCrossedWifiIcon(c, ix + 9f, cy, 18f, iconCol);
         } else {
-            drawOfflinePhoneIcon(c, cx, y, 17f, errCol);
+            drawOfflinePhoneIcon(c, ix + 9f, cy, 16f, iconCol);
         }
+
+        // Crisp status label
+        pTextBold.setColor(txtCol);
+        float baseline = cy + textSize * 0.35f;
+        c.drawText(label, ix + iconsW + 8f, baseline, pTextBold);
     }
 
     private void drawCrossedWifiIcon(Canvas c, float cx, float cy, float s, int col) {
