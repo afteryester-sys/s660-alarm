@@ -1,7 +1,7 @@
 {
-  "versionCode": 15,
-  "versionName": "1.5.0",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.5.0/s660-alarm.apk",
-  "sha256": "851702005cf02240ed75c3ea54597be71d5e43a5c9631c1dfaabf11184666e3f",
-  "notes": "62 циферблата (+30 новых по всем категориям + 10 флагманских Премиум), 6 новых виджетов (ОЗУ%, ЦП, ПЗУ, сигнал дБм, прогресс года, фаза луны — всего 16), полная русификация и паритет с сайтом."
+  "versionCode": 16,
+  "versionName": "1.6.0",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.6.0/s660-alarm.apk",
+  "sha256": "4cc95df91a88ab4c8b69410af65a76ad07c5885e8f36656dc0a3ebd11f70bbaa",
+  "notes": "Виджет погоды в регионе (по умолчанию Барнаул, выбор и поиск любого города) на всех 62 циферблатах + умная очередь подряд идущих будильников без наложения звука и сброса громкости."
 }

@@ -309,6 +309,9 @@ public class SiteSync {
             cfg.put("soundWakeSensitivity", p.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65));
             cfg.put("soundWakeHoldSec", p.getInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, 30));
             cfg.put("showConnOverlay", p.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true));
+            cfg.put("weatherCity", p.getString(Prefs.KEY_WEATHER_CITY, "Барнаул"));
+            cfg.put("weatherLat", (double) p.getFloat(Prefs.KEY_WEATHER_LAT, 53.3548f));
+            cfg.put("weatherLon", (double) p.getFloat(Prefs.KEY_WEATHER_LON, 83.7698f));
 
             JSONArray ef = new JSONArray();
             for (Integer id : Prefs.getEnabledFaces(c)) ef.put(id);
@@ -335,6 +338,7 @@ public class SiteSync {
             w.put("storage", p.getBoolean(Prefs.KEY_W_STORAGE, false));
             w.put("yearprog", p.getBoolean(Prefs.KEY_W_YEARPROG, false));
             w.put("moon", p.getBoolean(Prefs.KEY_W_MOON, true));
+            w.put("weather", p.getBoolean(Prefs.KEY_W_WEATHER, true));
             cfg.put("widgets", w);
         } catch (Exception ignored) {}
         return cfg;
@@ -486,6 +490,23 @@ public class SiteSync {
                 if (listener != null) listener.onConfigUpdated();
             }
 
+            if (j.has("weather")) {
+                JSONObject wx = j.optJSONObject("weather");
+                if (wx != null && !wx.isNull("tempC")) {
+                    String city = wx.optString("city", p.getString(Prefs.KEY_WEATHER_CITY, "Барнаул"));
+                    float tempC = (float) wx.optDouble("tempC", 0.0);
+                    int code = wx.optInt("weatherCode", 0);
+                    String lbl = wx.optString("label", "—");
+                    p.edit()
+                            .putBoolean(Prefs.KEY_WEATHER_HAS, true)
+                            .putString(Prefs.KEY_WEATHER_CITY, city)
+                            .putFloat(Prefs.KEY_WEATHER_TEMP_C, tempC)
+                            .putInt(Prefs.KEY_WEATHER_CODE, code)
+                            .putString(Prefs.KEY_WEATHER_LABEL, lbl)
+                            .commit();
+                }
+            }
+
             JSONArray rts = j.optJSONArray("ringtones");
             if (rts != null) {
                 p.edit().putString(Prefs.KEY_RINGTONES_JSON, rts.toString()).commit();
@@ -542,6 +563,9 @@ public class SiteSync {
         if (cfg.has("soundWakeSensitivity")) ed.putInt(Prefs.KEY_SOUND_WAKE_SENS, Math.max(1, Math.min(100, cfg.optInt("soundWakeSensitivity", 65))));
         if (cfg.has("soundWakeHoldSec")) ed.putInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, Math.max(10, Math.min(300, cfg.optInt("soundWakeHoldSec", 30))));
         if (cfg.has("showConnOverlay")) ed.putBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, cfg.optBoolean("showConnOverlay", true));
+        if (cfg.has("weatherCity")) ed.putString(Prefs.KEY_WEATHER_CITY, cfg.optString("weatherCity", "Барнаул"));
+        if (cfg.has("weatherLat")) ed.putFloat(Prefs.KEY_WEATHER_LAT, (float) cfg.optDouble("weatherLat", 53.3548));
+        if (cfg.has("weatherLon")) ed.putFloat(Prefs.KEY_WEATHER_LON, (float) cfg.optDouble("weatherLon", 83.7698));
 
         JSONArray ef = cfg.optJSONArray("enabledFaces");
         if (ef != null && ef.length() > 0) {
@@ -591,6 +615,7 @@ public class SiteSync {
             if (w.has("storage")) ed.putBoolean(Prefs.KEY_W_STORAGE, w.optBoolean("storage"));
             if (w.has("yearprog")) ed.putBoolean(Prefs.KEY_W_YEARPROG, w.optBoolean("yearprog"));
             if (w.has("moon")) ed.putBoolean(Prefs.KEY_W_MOON, w.optBoolean("moon"));
+            if (w.has("weather")) ed.putBoolean(Prefs.KEY_W_WEATHER, w.optBoolean("weather"));
         }
 
         ed.commit();
@@ -775,6 +800,23 @@ public class SiteSync {
             }
             File local = findLocalRingtoneFile(c, rtId);
             if (local != null && local.exists()) local.delete();
+            if (j.has("weather")) {
+                JSONObject wx = j.optJSONObject("weather");
+                if (wx != null && !wx.isNull("tempC")) {
+                    String city = wx.optString("city", p.getString(Prefs.KEY_WEATHER_CITY, "Барнаул"));
+                    float tempC = (float) wx.optDouble("tempC", 0.0);
+                    int code = wx.optInt("weatherCode", 0);
+                    String lbl = wx.optString("label", "—");
+                    p.edit()
+                            .putBoolean(Prefs.KEY_WEATHER_HAS, true)
+                            .putString(Prefs.KEY_WEATHER_CITY, city)
+                            .putFloat(Prefs.KEY_WEATHER_TEMP_C, tempC)
+                            .putInt(Prefs.KEY_WEATHER_CODE, code)
+                            .putString(Prefs.KEY_WEATHER_LABEL, lbl)
+                            .commit();
+                }
+            }
+
             JSONArray rts = j.optJSONArray("ringtones");
             if (rts != null) p.edit().putString(Prefs.KEY_RINGTONES_JSON, rts.toString()).commit();
             if (j.has("config")) applyRemoteConfig(c, j.getJSONObject("config"));

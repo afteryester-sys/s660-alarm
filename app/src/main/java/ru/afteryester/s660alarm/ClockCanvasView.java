@@ -584,6 +584,10 @@ public class ClockCanvasView extends View {
             renderFace(canvas, w, h, activeFace, hrSmooth, minSmooth, secSmooth, secProg, ms, accent, nightBlend, prefs, nowUp);
         }
 
+        if (isStoreThumb && prefs.getBoolean(Prefs.KEY_W_WEATHER, true)) {
+            drawWeatherPill(canvas, w, h, activeFace, accent, nightBlend, prefs);
+        }
+
         if (!isStoreThumb) {
             // Wake ripple glow when awakened by finger snap / sound
             if (wakeRippleT < 1f) {
@@ -595,6 +599,10 @@ public class ClockCanvasView extends View {
 
             if (prefs.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true)) {
                 drawConnectionOverlay(canvas, w, h, nightBlend, nowUp);
+            }
+            boolean showOfflinePill = sitePaired && !siteOnline && prefs.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true);
+            if (!showOfflinePill && prefs.getBoolean(Prefs.KEY_W_WEATHER, true)) {
+                drawWeatherPill(canvas, w, h, activeFace, accent, nightBlend, prefs);
             }
             drawTopEdgeHints(canvas, w, h, accent, nightBlend, prefs);
             if (brightnessHudAlpha > 0.01f) drawBrightnessHud(canvas, w, h, accent);
@@ -2300,6 +2308,91 @@ public class ClockCanvasView extends View {
     }
 
     // ---- Top-center Frosted-Glass Connection Status Pill (blinks softly when offline) ----
+    // ---- Regional Weather Pill (ALL 62 watch faces, zero alloc, Day/Night smooth) ----
+    private void drawWeatherPill(Canvas c, int w, int h, int faceId, int accent, float nb, SharedPreferences prefs) {
+        boolean hasData = prefs.getBoolean(Prefs.KEY_WEATHER_HAS, false);
+        String city = prefs.getString(Prefs.KEY_WEATHER_CITY, "Барнаул");
+        if (city == null || city.length() == 0) city = "Барнаул";
+        String txt;
+        int code = prefs.getInt(Prefs.KEY_WEATHER_CODE, 0);
+        if (hasData) {
+            int t = Math.round(prefs.getFloat(Prefs.KEY_WEATHER_TEMP_C, 0f));
+            String tStr = (t > 0 ? "+" : "") + t + "°C";
+            String cond = prefs.getString(Prefs.KEY_WEATHER_LABEL, "");
+            if (isStoreThumb) {
+                txt = tStr + " · " + city;
+            } else {
+                txt = cond != null && cond.length() > 0 && !cond.equals("—")
+                        ? (tStr + " · " + cond + " · " + city)
+                        : (tStr + " · " + city);
+            }
+        } else {
+            txt = city + " · —°C";
+        }
+
+        // Avoid face-specific top-center graphics (24 azimuth tape, 55 rangefinder patch)
+        float cy = (faceId == 24 || faceId == 55) ? h * 0.942f : h * 0.058f;
+        float ph = Math.max(16f, h * 0.062f);
+        float iconS = ph * 0.62f;
+        pTextBold.setTextAlign(Paint.Align.LEFT);
+        float maxTxtW = w * 0.44f;
+        float ts = fitTextSize(pTextBold, txt, ph * 0.48f, maxTxtW, ph * 0.34f);
+        pTextBold.setTextSize(ts);
+        float tw = pTextBold.measureText(txt);
+        float pw = iconS + ph * 0.32f + tw + ph * 0.72f;
+        float left = w * 0.5f - pw * 0.5f;
+        float top = cy - ph * 0.5f;
+
+        // Subtle frosted-glass capsule adapted smoothly to Day/Night
+        rf.set(left, top, left + pw, top + ph);
+        pFill.setColor(bCol(0x880B0F18, 0xAA0C0202, nb));
+        c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, pFill);
+        pStroke.setStrokeWidth(Math.max(1f, ph * 0.036f));
+        pStroke.setColor(bCol(aCol(0xFFFFFFFF, 44), aCol(0xFFDC2626, 75), nb));
+        c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, pStroke);
+
+        float ix = left + ph * 0.36f + iconS * 0.5f;
+        int iconCol = bCol(0xFFFDE68A, 0xFFCC4433, nb);
+        int textCol = bCol(0xFFF8FAFC, 0xFFD96459, nb);
+        drawWeatherIcon(c, ix, cy, iconS * 0.48f, code, hasData, iconCol, bCol(0xFFCBD5E1, 0xFF993322, nb));
+
+        pTextBold.setColor(textCol);
+        float textBase = cy + ts * 0.35f;
+        c.drawText(txt, left + ph * 0.36f + iconS + ph * 0.24f, textBase, pTextBold);
+    }
+
+    private void drawWeatherIcon(Canvas c, float cx, float cy, float r, int code, boolean hasData, int sunCol, int cloudCol) {
+        if (!hasData || code == 0 || code == 1) {
+            pFill.setColor(sunCol);
+            c.drawCircle(cx, cy, r * 0.58f, pFill);
+            pStroke.setStrokeWidth(Math.max(1f, r * 0.16f));
+            pStroke.setColor(sunCol);
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4.0;
+                c.drawLine(cx + (float) Math.cos(a) * r * 0.78f, cy + (float) Math.sin(a) * r * 0.78f,
+                        cx + (float) Math.cos(a) * r * 1.05f, cy + (float) Math.sin(a) * r * 1.05f, pStroke);
+            }
+            return;
+        }
+        // Simple crisp vector cloud
+        pFill.setColor(cloudCol);
+        c.drawCircle(cx - r * 0.32f, cy + r * 0.12f, r * 0.38f, pFill);
+        c.drawCircle(cx + r * 0.05f, cy - r * 0.08f, r * 0.48f, pFill);
+        c.drawCircle(cx + r * 0.42f, cy + r * 0.16f, r * 0.32f, pFill);
+        rf.set(cx - r * 0.65f, cy + r * 0.10f, cx + r * 0.72f, cy + r * 0.50f);
+        c.drawRoundRect(rf, r * 0.2f, r * 0.2f, pFill);
+        if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82) || code >= 95) {
+            pStroke.setStrokeWidth(Math.max(1f, r * 0.16f));
+            pStroke.setColor(bCol(0xFF60A5FA, 0xFF993322, nightBlend));
+            c.drawLine(cx - r * 0.3f, cy + r * 0.62f, cx - r * 0.42f, cy + r * 0.92f, pStroke);
+            c.drawLine(cx + r * 0.2f, cy + r * 0.62f, cx + r * 0.08f, cy + r * 0.92f, pStroke);
+        } else if ((code >= 71 && code <= 77) || code == 85 || code == 86) {
+            pFill.setColor(bCol(0xFFE2E8F0, 0xFFAA4433, nightBlend));
+            c.drawCircle(cx - r * 0.28f, cy + r * 0.78f, r * 0.13f, pFill);
+            c.drawCircle(cx + r * 0.22f, cy + r * 0.78f, r * 0.13f, pFill);
+        }
+    }
+
     private void drawConnectionOverlay(Canvas c, int w, int h, float nb, long nowUp) {
         boolean showWifiErr = !wifiConnected;
         boolean showSiteErr = sitePaired && !siteOnline;

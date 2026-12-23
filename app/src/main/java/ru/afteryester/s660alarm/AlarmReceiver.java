@@ -46,12 +46,13 @@ public class AlarmReceiver extends BroadcastReceiver {
         AlarmHelper.scheduleAlarm(context);
 
         Intent ring = new Intent(context, AlarmRingActivity.class);
+        ring.putExtra("alarm_id", alarmId != null ? alarmId : "");
         ring.putExtra("alarm_label", label != null ? label : "Подъём!");
         ring.putExtra("alarm_ringtone_id", ringtoneId != null ? ringtoneId : "default");
         ring.putExtra("alarm_sunrise", sunrise);
         ring.putExtra("alarm_vibrate", vibrate);
         ring.putExtra("alarm_snooze_min", snoozeMin);
-        ring.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        ring.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         context.startActivity(ring);
     }
 }

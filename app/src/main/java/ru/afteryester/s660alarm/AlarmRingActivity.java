@@ -54,11 +54,12 @@ public class AlarmRingActivity extends Activity {
     private boolean vibrate = true;
     private int snoozeMin = 9;
     private boolean isTestAlarm = false;
-    private TextView timeTv, labelTv, rtTv;
+    private TextView timeTv, labelTv, rtTv, queueTv;
     private Button snoozeBtn, stopBtn;
     private LinearLayout contentBox;
     private HaloView haloView;
     private boolean dismissing = false;
+    private final java.util.List<String> stackedMissed = new java.util.ArrayList<String>();
 
     private final Runnable brightnessLerp = new Runnable() {
         @Override public void run() {
@@ -191,8 +192,16 @@ public class AlarmRingActivity extends Activity {
         rtTv.setTextSize(15f);
         rtTv.setTextColor(0xFFCBD5E1);
         rtTv.setGravity(Gravity.CENTER);
-        rtTv.setPadding(0, 0, 0, 32);
+        rtTv.setPadding(0, 0, 0, 8);
         contentBox.addView(rtTv);
+
+        queueTv = new TextView(this);
+        queueTv.setTextSize(14f);
+        queueTv.setTextColor(0xFFFCA5A5);
+        queueTv.setGravity(Gravity.CENTER);
+        queueTv.setPadding(0, 0, 0, 24);
+        queueTv.setVisibility(View.GONE);
+        contentBox.addView(queueTv);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -320,10 +329,59 @@ public class AlarmRingActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        // Remember the alarm that was ALREADY ringing before switching to the new one
+        String prevTime = timeTv != null ? timeTv.getText().toString() : "";
+        String prevLabel = alarmLabel;
+        boolean wasRinging = sRinging && !dismissing;
+        int prevVol = currentVolStep;
+        float prevBright = currentBright;
+        float prevTargetBright = targetBright;
+
         setIntent(intent);
-        stopAlarm();
         parseIntent(intent);
-        if (timeTv != null) timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+        String nowStr = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+
+        if (wasRinging) {
+            // Stack missed/previous alarm instead of silently losing it
+            String entry = prevLabel + (prevTime.length() > 0 ? (" (" + prevTime + ")") : "");
+            if (!stackedMissed.contains(entry)) stackedMissed.add(entry);
+            while (stackedMissed.size() > 5) stackedMissed.remove(0);
+
+            if (timeTv != null) timeTv.setText(nowStr);
+            if (labelTv != null) labelTv.setText(alarmLabel);
+            if (rtTv != null) rtTv.setText("Мелодия: " + Prefs.getRingtoneDisplayName(this, ringtoneId));
+            if (snoozeBtn != null) snoozeBtn.setText("Отложить +" + snoozeMin + " мин");
+            if (queueTv != null) {
+                StringBuilder sb = new StringBuilder("Не выключены ранее (" + stackedMissed.size() + "): ");
+                for (int i = 0; i < stackedMissed.size(); i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append(stackedMissed.get(i));
+                }
+                queueTv.setText(sb.toString());
+                queueTv.setVisibility(View.VISIBLE);
+            }
+            // DO NOT reset sunrise volume or brightness downward — keep escalating cleanly!
+            // Also keep the single active MediaPlayer/Vibrator so two alarms NEVER overlap!
+            currentVolStep = Math.max(prevVol, currentVolStep);
+            currentBright = Math.max(prevBright, 0.72f);
+            targetBright = Math.max(prevTargetBright, 1.0f);
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                int mx = am.getStreamMaxVolume(AudioManager.STREAM_ALARM);
+                int nextVol = Math.min(mx, Math.max(prevVol + 1, mx / 2));
+                currentVolStep = nextVol;
+                am.setStreamVolume(AudioManager.STREAM_ALARM, nextVol, 0);
+            }
+            ClockLogger.log(this, "alarm", "warn", "Наслоение будильников",
+                    alarmLabel + " (в очереди: " + (stackedMissed.size() + 1) + ", громкость сохранена)");
+            return;
+        }
+
+        // Not currently ringing: start fresh normally
+        stackedMissed.clear();
+        if (queueTv != null) queueTv.setVisibility(View.GONE);
+        stopAlarm();
+        if (timeTv != null) timeTv.setText(nowStr);
         if (labelTv != null) labelTv.setText(alarmLabel);
         if (rtTv != null) rtTv.setText("Мелодия: " + Prefs.getRingtoneDisplayName(this, ringtoneId));
         if (snoozeBtn != null) snoozeBtn.setText("Отложить +" + snoozeMin + " мин");
@@ -397,6 +455,7 @@ public class AlarmRingActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stackedMissed.clear();
         sRinging = false;
         stopAlarm();
         super.onDestroy();

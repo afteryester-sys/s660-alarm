@@ -50,7 +50,29 @@ public class Prefs {
     public static final String KEY_W_STORAGE = "w_storage";
     public static final String KEY_W_YEARPROG = "w_yearprog";
     public static final String KEY_W_MOON = "w_moon";
+    public static final String KEY_W_WEATHER = "w_weather";
     public static final String KEY_SHOW_SECONDS = "show_seconds";
+
+    // Regional weather widget (default: Барнаул, fetched via VPS Open-Meteo proxy)
+    public static final String KEY_WEATHER_CITY = "weather_city";
+    public static final String KEY_WEATHER_LAT = "weather_lat";
+    public static final String KEY_WEATHER_LON = "weather_lon";
+    public static final String KEY_WEATHER_TEMP_C = "weather_temp_c";
+    public static final String KEY_WEATHER_LABEL = "weather_label";
+    public static final String KEY_WEATHER_CODE = "weather_code";
+    public static final String KEY_WEATHER_HAS = "weather_has";
+    public static final String[] WEATHER_PRESET_NAMES = new String[] {
+            "Барнаул", "Новосибирск", "Москва", "Санкт-Петербург", "Томск", "Омск",
+            "Красноярск", "Екатеринбург", "Казань", "Краснодар", "Сочи", "Владивосток"
+    };
+    public static final double[] WEATHER_PRESET_LATS = new double[] {
+            53.3548, 55.0084, 55.7558, 59.9343, 56.4977, 54.9885,
+            56.0153, 56.8389, 55.7961, 45.0355, 43.6028, 43.1155
+    };
+    public static final double[] WEATHER_PRESET_LONS = new double[] {
+            83.7698, 82.9357, 37.6173, 30.3351, 84.9744, 73.3242,
+            92.8932, 60.6057, 49.1064, 38.9753, 39.7342, 131.8855
+    };
 
     // Smart brightness, Night schedule, Screen sleep & Sound Wake
     public static final String KEY_AUTO_BRIGHTNESS = "auto_brightness";

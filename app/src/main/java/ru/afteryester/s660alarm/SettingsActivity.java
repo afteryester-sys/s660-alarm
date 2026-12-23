@@ -546,7 +546,7 @@ public class SettingsActivity extends Activity {
         subBg.setStroke(dp(1), 0xFF28344B);
         subRow.setBackground(subBg);
         subRow.setPadding(dp(4), dp(4), dp(4), dp(4));
-        String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (16)", "Будильники" };
+        String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (17)", "Будильники" };
         for (int i = 0; i < subNames.length; i++) {
             final int sIdx = i;
             boolean act = (facesSubTab == i);
@@ -729,25 +729,25 @@ public class SettingsActivity extends Activity {
         wCard.addView(sectionSub("Нажмите на плитку, чтобы включить или выключить"));
 
         String[] wLabels = new String[] {
-                "Секунды", "Батарея", "ОЗУ (МБ)", "ОЗУ (%)",
-                "Процессор (ЦП)", "Память (ПЗУ)", "Wi-Fi", "Сигнал (дБм)",
-                "Будильник", "Свет (лк)", "Версия / OTA", "Температура (°C)",
-                "Прогресс дня", "Прогресс года", "Фаза луны", "Аптайм",
-                "Статус ночи"
+                "Секунды", "Погода (регион)", "Батарея", "ОЗУ (МБ)",
+                "ОЗУ (%)", "Процессор (ЦП)", "Память (ПЗУ)", "Wi-Fi",
+                "Сигнал (дБм)", "Будильник", "Свет (лк)", "Версия / OTA",
+                "Темп. батареи", "Прогресс дня", "Прогресс года", "Фаза луны",
+                "Аптайм", "Статус ночи"
         };
         String[] wKeys = new String[] {
-                Prefs.KEY_SHOW_SECONDS, Prefs.KEY_W_BATTERY, Prefs.KEY_W_RAM, Prefs.KEY_W_RAM_PCT,
-                Prefs.KEY_W_CPU, Prefs.KEY_W_STORAGE, Prefs.KEY_W_WIFI, Prefs.KEY_W_SIGNAL_DBM,
-                Prefs.KEY_W_ALARM, Prefs.KEY_W_LIGHT, Prefs.KEY_W_OTA, Prefs.KEY_W_TEMP,
-                Prefs.KEY_W_DAYPROG, Prefs.KEY_W_YEARPROG, Prefs.KEY_W_MOON, Prefs.KEY_W_UPTIME,
-                Prefs.KEY_W_NIGHT
+                Prefs.KEY_SHOW_SECONDS, Prefs.KEY_W_WEATHER, Prefs.KEY_W_BATTERY, Prefs.KEY_W_RAM,
+                Prefs.KEY_W_RAM_PCT, Prefs.KEY_W_CPU, Prefs.KEY_W_STORAGE, Prefs.KEY_W_WIFI,
+                Prefs.KEY_W_SIGNAL_DBM, Prefs.KEY_W_ALARM, Prefs.KEY_W_LIGHT, Prefs.KEY_W_OTA,
+                Prefs.KEY_W_TEMP, Prefs.KEY_W_DAYPROG, Prefs.KEY_W_YEARPROG, Prefs.KEY_W_MOON,
+                Prefs.KEY_W_UPTIME, Prefs.KEY_W_NIGHT
         };
         boolean[] wDefs = new boolean[] {
-                true, true, true, false,
-                false, false, true, false,
-                true, false, true, false,
-                false, false, true, false,
-                true
+                true, true, true, true,
+                false, false, false, true,
+                false, true, false, true,
+                false, false, false, true,
+                false, true
         };
         LinearLayout row = null;
         for (int i = 0; i < wKeys.length; i++) {
@@ -766,6 +766,39 @@ public class SettingsActivity extends Activity {
         if (row != null && wKeys.length % 2 != 0) {
             row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         }
+
+        wCard.addView(sectionSub("Регион погоды"));
+        String curCity = prefs.getString(Prefs.KEY_WEATHER_CITY, "Барнаул");
+        boolean hasWx = prefs.getBoolean(Prefs.KEY_WEATHER_HAS, false);
+        String wxLbl = hasWx
+                ? (curCity + "  ·  " + (Math.round(prefs.getFloat(Prefs.KEY_WEATHER_TEMP_C, 0f)) > 0 ? "+" : "")
+                        + Math.round(prefs.getFloat(Prefs.KEY_WEATHER_TEMP_C, 0f)) + "°C  ("
+                        + prefs.getString(Prefs.KEY_WEATHER_LABEL, "—") + ")")
+                : (curCity + "  ·  ожидание данных");
+        Button cityBtn = pillBtn(wxLbl, 0xFF1E293B, 0xFFF8FAFC, 14f);
+        cityBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("Выберите город для погоды")
+                        .setItems(Prefs.WEATHER_PRESET_NAMES, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                prefs.edit()
+                                        .putString(Prefs.KEY_WEATHER_CITY, Prefs.WEATHER_PRESET_NAMES[which])
+                                        .putFloat(Prefs.KEY_WEATHER_LAT, (float) Prefs.WEATHER_PRESET_LATS[which])
+                                        .putFloat(Prefs.KEY_WEATHER_LON, (float) Prefs.WEATHER_PRESET_LONS[which])
+                                        .putBoolean(Prefs.KEY_WEATHER_HAS, false)
+                                        .putBoolean(Prefs.KEY_W_WEATHER, true)
+                                        .commit();
+                                Prefs.markConfigDirty(SettingsActivity.this);
+                                toast("Город: " + Prefs.WEATHER_PRESET_NAMES[which]);
+                                renderCurrentTab();
+                            }
+                        }).show();
+            }
+        });
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        wCard.addView(cityBtn, cblp);
 
         wCard.addView(sectionSub("Цвет акцента"));
         wCard.addView(buildAccentRow(prefs));
