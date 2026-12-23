@@ -1,7 +1,7 @@
 {
-  "versionCode": 14,
-  "versionName": "1.4.2",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.4.2/s660-alarm.apk",
-  "sha256": "57f90a5df7ca4dc8265d9664d7b4b9eafd0976f38a3d44502bdeb78e08d4c13c",
-  "notes": "Исправлен поток выполнения блокировки экрана (runOnUiThread), сохранение тихого root в KingoRoot при OTA, актуальный бейдж версии в превью циферблатов."
+  "versionCode": 15,
+  "versionName": "1.5.0",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.5.0/s660-alarm.apk",
+  "sha256": "851702005cf02240ed75c3ea54597be71d5e43a5c9631c1dfaabf11184666e3f",
+  "notes": "62 циферблата (+30 новых по всем категориям + 10 флагманских Премиум), 6 новых виджетов (ОЗУ%, ЦП, ПЗУ, сигнал дБм, прогресс года, фаза луны — всего 16), полная русификация и паритет с сайтом."
 }

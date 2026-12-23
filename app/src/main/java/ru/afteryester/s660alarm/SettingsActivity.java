@@ -546,7 +546,7 @@ public class SettingsActivity extends Activity {
         subBg.setStroke(dp(1), 0xFF28344B);
         subRow.setBackground(subBg);
         subRow.setPadding(dp(4), dp(4), dp(4), dp(4));
-        String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (10)", "Будильники" };
+        String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (16)", "Будильники" };
         for (int i = 0; i < subNames.length; i++) {
             final int sIdx = i;
             boolean act = (facesSubTab == i);
@@ -581,8 +581,8 @@ public class SettingsActivity extends Activity {
         catScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        String[] cats = new String[]{"ALL", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
-        String[] labels = new String[]{"Все", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
+        String[] cats = new String[]{"ALL", "Премиум", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
+        String[] labels = new String[]{"Все", "Премиум", "Эппл", "Гугл", "Минимал", "Ретро", "Приборы"};
         for (int i = 0; i < cats.length; i++) {
             final String cat = cats[i];
             boolean act = cat.equals(selectedCat);
@@ -729,19 +729,25 @@ public class SettingsActivity extends Activity {
         wCard.addView(sectionSub("Нажмите на плитку, чтобы включить или выключить"));
 
         String[] wLabels = new String[] {
-                "Секунды", "Батарея", "ОЗУ", "Wi-Fi",
+                "Секунды", "Батарея", "ОЗУ (МБ)", "ОЗУ (%)",
+                "Процессор (ЦП)", "Память (ПЗУ)", "Wi-Fi", "Сигнал (дБм)",
                 "Будильник", "Свет (лк)", "Версия / OTA", "Температура (°C)",
-                "Прогресс дня", "Аптайм", "Статус ночи"
+                "Прогресс дня", "Прогресс года", "Фаза луны", "Аптайм",
+                "Статус ночи"
         };
         String[] wKeys = new String[] {
-                Prefs.KEY_SHOW_SECONDS, Prefs.KEY_W_BATTERY, Prefs.KEY_W_RAM, Prefs.KEY_W_WIFI,
+                Prefs.KEY_SHOW_SECONDS, Prefs.KEY_W_BATTERY, Prefs.KEY_W_RAM, Prefs.KEY_W_RAM_PCT,
+                Prefs.KEY_W_CPU, Prefs.KEY_W_STORAGE, Prefs.KEY_W_WIFI, Prefs.KEY_W_SIGNAL_DBM,
                 Prefs.KEY_W_ALARM, Prefs.KEY_W_LIGHT, Prefs.KEY_W_OTA, Prefs.KEY_W_TEMP,
-                Prefs.KEY_W_DAYPROG, Prefs.KEY_W_UPTIME, Prefs.KEY_W_NIGHT
+                Prefs.KEY_W_DAYPROG, Prefs.KEY_W_YEARPROG, Prefs.KEY_W_MOON, Prefs.KEY_W_UPTIME,
+                Prefs.KEY_W_NIGHT
         };
         boolean[] wDefs = new boolean[] {
-                true, true, true, true,
+                true, true, true, false,
+                false, false, true, false,
                 true, false, true, false,
-                false, false, true
+                false, false, true, false,
+                true
         };
         LinearLayout row = null;
         for (int i = 0; i < wKeys.length; i++) {

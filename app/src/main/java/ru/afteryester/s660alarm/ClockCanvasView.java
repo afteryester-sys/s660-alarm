@@ -35,6 +35,8 @@ public class ClockCanvasView extends View {
     public float batteryTempC = 27f;
     public int ramFreeMb = 520;
     public int ramTotalMb = 964;
+    public int cpuPct = 0;
+    public float storageFreeGb = 0f;
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
@@ -65,9 +67,9 @@ public class ClockCanvasView extends View {
     public boolean forcedNightPreview = false;
 
     // Smoothed telemetry & visual transition state (frame-rate independent)
-    private float smoothBat = 82f;
-    private float smoothRamPct = 45f;
-    private float smoothWifiPct = 0f;
+    float smoothBat = 82f;
+    float smoothRamPct = 45f;
+    float smoothWifiPct = 0f;
     private float nightBlend = 0f;
     private float sleepBlend = 0f;
     private float wakeRippleT = 1f;
@@ -83,43 +85,44 @@ public class ClockCanvasView extends View {
     // Smooth minute/hour change transition state
     private int lastFlipMin = -1;
     private int prevFlipMin = 0;
-    private String prevHStr = "00", prevMStr = "00";
-    private long minChangeUp = 0L;
-    private long hrChangeUp = 0L;
+    String prevHStr = "00", prevMStr = "00";
+    long minChangeUp = 0L;
+    long hrChangeUp = 0L;
     private static final float DIGIT_ANIM_MS = 380f;
 
     // Cached time strings (rebuilt only when second/minute changes)
     private int cachedSec = -1;
     private int cachedDay = -1;
-    private String hStr = "00", mStr = "00", sStr = "00", dateUpper = "", dateShort = "";
-    private String weekBadge = "Н01";
+    String hStr = "00", mStr = "00", sStr = "00", dateUpper = "", dateShort = "";
+    String weekBadge = "Н01";
     private final SimpleDateFormat fmtDate = new SimpleDateFormat("EEE, d MMMM", new Locale("ru"));
     private final SimpleDateFormat fmtShort = new SimpleDateFormat("EEE d", new Locale("ru"));
-    private final Calendar cal = Calendar.getInstance();
+    final Calendar cal = Calendar.getInstance();
 
     // Pre-allocated paints & geometry (ZERO alloc in onDraw)
-    private final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pTextThin = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pTextBold = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pMono = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pSerif = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pBitmap = new Paint(Paint.FILTER_BITMAP_FLAG);
+    final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pTextThin = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pTextBold = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pMono = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pSerif = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final Paint pBitmap = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint pLayer = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private final RectF rf = new RectF();
-    private final Rect srcR = new Rect();
-    private final Rect dstR = new Rect();
-    private final Path tmpPath = new Path();
-    private final String[] tmpLbls = new String[8];
-    private final String[] tmpVals = new String[8];
-    private final int[] tmpCols = new int[8];
-    private final int[] tmpBgs = new int[8];
-    private final int[] tmpFgs = new int[8];
-    private final float[] tmpFracs = new float[8];
+    final RectF rf = new RectF();
+    final Rect srcR = new Rect();
+    final Rect dstR = new Rect();
+    final Path tmpPath = new Path();
+    final String[] tmpLbls = new String[8];
+    final String[] tmpVals = new String[8];
+    final int[] tmpCols = new int[8];
+    final int[] tmpBgs = new int[8];
+    final int[] tmpFgs = new int[8];
+    final float[] tmpFracs = new float[8];
 
-    // Pre-baked tiny sprites (128x72) for silky 60fps on Mali-400
-    private Bitmap aurora1, aurora2, auroraNight, orbWarm, orbCool;
+    // Pre-baked tiny sprites (128x72) SHARED statically across all instances (saves ~11 MB RAM on S660!)
+    static Bitmap aurora1, aurora2, auroraNight, orbWarm, orbCool;
+    private static int spritesBaked = 0;
     private int lastW = 0, lastH = 0;
 
     // Pre-allocated starfield for face 15 (Лунная Полночь) — ZERO onDraw() alloc
@@ -179,6 +182,8 @@ public class ClockCanvasView extends View {
     }
 
     private void bakeAuroraSprites() {
+        if (spritesBaked == 1 && aurora1 != null) return;
+        spritesBaked = 1;
         try {
             int sw = 128, sh = 72;
             aurora1 = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
@@ -214,12 +219,12 @@ public class ClockCanvasView extends View {
         } catch (Throwable ignored) {}
     }
 
-    private int aCol(int col, int alpha) {
+    int aCol(int col, int alpha) {
         return Color.argb(Math.max(0, Math.min(255, alpha)), Color.red(col), Color.green(col), Color.blue(col));
     }
 
     /** Smooth color interpolation between day color and authentic night-mode crimson/ember variant. */
-    private int bCol(int dayCol, int nightCol, float nb) {
+    int bCol(int dayCol, int nightCol, float nb) {
         if (nb <= 0.002f) return dayCol;
         if (nb >= 0.998f) return nightCol;
         int a = Math.round(Color.alpha(dayCol) + (Color.alpha(nightCol) - Color.alpha(dayCol)) * nb);
@@ -229,12 +234,12 @@ public class ClockCanvasView extends View {
         return Color.argb(a, r, g, b);
     }
 
-    private float easeOutCubic(float t) {
+    float easeOutCubic(float t) {
         float inv = 1f - Math.max(0f, Math.min(1f, t));
         return 1f - inv * inv * inv;
     }
 
-    private float easeInOutCubic(float t) {
+    float easeInOutCubic(float t) {
         t = Math.max(0f, Math.min(1f, t));
         return t < 0.5f ? 4f * t * t * t : 1f - (float) Math.pow(-2f * t + 2f, 3) / 2f;
     }
@@ -243,7 +248,7 @@ public class ClockCanvasView extends View {
      * Smooth second progress (0..1) with an eased 0.8s rewind from 1 -> 0 at minute wrap
      * instead of harsh teleporting from 59.99s -> 0.00s.
      */
-    private float smoothSecondProgress(int sc, int ms) {
+    float smoothSecondProgress(int sc, int ms) {
         float s = sc + ms / 1000f;
         if (s < 59.2f) {
             return s / 59.2f;
@@ -252,7 +257,7 @@ public class ClockCanvasView extends View {
         return 1f - easeInOutCubic(rt);
     }
 
-    private float computeColonAlpha(SharedPreferences prefs) {
+    float computeColonAlpha(SharedPreferences prefs) {
         String mode = prefs.getString(Prefs.KEY_COLON_MODE, "gentle");
         if ("solid".equals(mode)) return 1.0f;
         long nowMs = System.currentTimeMillis();
@@ -308,13 +313,13 @@ public class ClockCanvasView extends View {
         return v < 10 ? "0" + v : Integer.toString(v);
     }
 
-    private String dayProgressText() {
+    String dayProgressText() {
         int mins = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
         int pct = Math.max(0, Math.min(100, Math.round((mins / 1440f) * 100f)));
         return "ДЕНЬ " + pct + "% · " + weekBadge;
     }
 
-    private String uptimeShortText() {
+    String uptimeShortText() {
         long sec = SystemClock.elapsedRealtime() / 1000L;
         long d = sec / 86400L;
         long h = (sec % 86400L) / 3600L;
@@ -324,11 +329,111 @@ public class ClockCanvasView extends View {
         return m + " мин";
     }
 
-    private String tempText() {
+    String tempText() {
         return Math.round(batteryTempC) + "°C";
     }
 
-    private String nightChipText(float nb) {
+    String ramPctText() {
+        return "ОЗУ " + Math.round(smoothRamPct) + "%";
+    }
+
+    String signalDbmText() {
+        return SiteSync.lastWifiRssi > -100 && SiteSync.lastWifiRssi < 0
+                ? (SiteSync.lastWifiRssi + " дБм") : "— дБм";
+    }
+
+    String cpuText() {
+        return "ЦП " + cpuPct + "%";
+    }
+
+    String storageText() {
+        return storageFreeGb > 0f ? String.format(Locale.US, "ПЗУ %.1f ГБ", storageFreeGb) : "ПЗУ —";
+    }
+
+    float yearProgressFrac() {
+        int doy = cal.get(Calendar.DAY_OF_YEAR);
+        int maxD = cal.getActualMaximum(Calendar.DAY_OF_YEAR);
+        return maxD > 0 ? Math.max(0f, Math.min(1f, (float) doy / maxD)) : 0f;
+    }
+
+    String yearProgressText() {
+        int doy = cal.get(Calendar.DAY_OF_YEAR);
+        int pct = Math.round(yearProgressFrac() * 100f);
+        return "Д" + doy + " · " + pct + "%";
+    }
+
+    /** Synodic lunar phase 0..1 (0 = new moon, 0.5 = full moon). Reference: 2000-01-06 18:14 UTC. */
+    float moonPhaseFrac() {
+        double days = (System.currentTimeMillis() - 947182440000.0) / 86400000.0;
+        double phase = (days / 29.53058867) % 1.0;
+        if (phase < 0.0) phase += 1.0;
+        return (float) phase;
+    }
+
+    String moonPhaseShort() {
+        float p = moonPhaseFrac();
+        if (p < 0.06f || p > 0.94f) return "Новолун.";
+        if (p < 0.22f) return "Раст. серп";
+        if (p < 0.30f) return "1-я четв.";
+        if (p < 0.44f) return "Раст. луна";
+        if (p < 0.56f) return "Полнолун.";
+        if (p < 0.72f) return "Убыв. луна";
+        if (p < 0.80f) return "Посл. четв.";
+        return "Убыв. серп";
+    }
+
+    void drawMoonIcon(Canvas c, float cx, float cy, float r, int litCol, int shadowCol) {
+        float p = moonPhaseFrac();
+        pFill.setColor(shadowCol);
+        c.drawCircle(cx, cy, r, pFill);
+        pFill.setColor(litCol);
+        float illum = (float) (0.5 - 0.5 * Math.cos(p * Math.PI * 2.0));
+        if (illum <= 0.04f) {
+            pStroke.setColor(aCol(litCol, 90));
+            pStroke.setStrokeWidth(Math.max(1f, r * 0.1f));
+            c.drawCircle(cx, cy, r, pStroke);
+            return;
+        }
+        if (illum >= 0.96f) {
+            c.drawCircle(cx, cy, r, pFill);
+            return;
+        }
+        boolean waxing = p < 0.5f;
+        rf.set(cx - r, cy - r, cx + r, cy + r);
+        c.drawArc(rf, waxing ? -90f : 90f, 180f, true, pFill);
+        float termW = r * Math.abs(1f - 2f * illum);
+        rf.set(cx - termW, cy - r, cx + termW, cy + r);
+        if (illum > 0.5f) {
+            c.drawOval(rf, pFill);
+        } else {
+            pFill.setColor(shadowCol);
+            c.drawOval(rf, pFill);
+        }
+    }
+
+    String collectWidgetsLine(SharedPreferences prefs, boolean incBat, boolean incRam, boolean incWifi,
+                              boolean incOta, boolean incTemp, boolean incDay, boolean incUp, boolean incLight,
+                              boolean incRamPct, boolean incDbm, boolean incCpu, boolean incStorage,
+                              boolean incYear, boolean incMoon) {
+        String s = "";
+        if (incBat && prefs.getBoolean(Prefs.KEY_W_BATTERY, true)) s = appendSep(s, "БАТ " + Math.round(smoothBat) + "%");
+        if (incRam && prefs.getBoolean(Prefs.KEY_W_RAM, true)) s = appendSep(s, "ОЗУ " + ramFreeMb + " МБ");
+        if (incRamPct && prefs.getBoolean(Prefs.KEY_W_RAM_PCT, false)) s = appendSep(s, ramPctText());
+        if (incCpu && prefs.getBoolean(Prefs.KEY_W_CPU, false)) s = appendSep(s, cpuText());
+        if (incStorage && prefs.getBoolean(Prefs.KEY_W_STORAGE, false)) s = appendSep(s, storageText());
+        if (incTemp && prefs.getBoolean(Prefs.KEY_W_TEMP, false)) s = appendSep(s, tempText());
+        if (incWifi && prefs.getBoolean(Prefs.KEY_W_WIFI, true)) s = appendSep(s, wifiLabel);
+        if (incDbm && prefs.getBoolean(Prefs.KEY_W_SIGNAL_DBM, false)) s = appendSep(s, signalDbmText());
+        if (incLight && prefs.getBoolean(Prefs.KEY_W_LIGHT, false)) s = appendSep(s, luxText());
+        if (incDay && prefs.getBoolean(Prefs.KEY_W_DAYPROG, false)) s = appendSep(s, dayProgressText());
+        if (incYear && prefs.getBoolean(Prefs.KEY_W_YEARPROG, false)) s = appendSep(s, yearProgressText());
+        if (incMoon && prefs.getBoolean(Prefs.KEY_W_MOON, true)) s = appendSep(s, moonPhaseShort());
+        if (incUp && prefs.getBoolean(Prefs.KEY_W_UPTIME, false)) s = appendSep(s, uptimeShortText());
+        if (incOta && prefs.getBoolean(Prefs.KEY_W_OTA, true)) s = appendSep(s, otaBadge);
+        return s;
+    }
+
+    String nightChipText(float nb) {
         if (sleepTarget) return "СОН";
         if (nb > 0.5f) {
             if (nightReason != null && nightReason.length() > 0) return "НОЧЬ · " + nightReason;
@@ -338,7 +443,7 @@ public class ClockCanvasView extends View {
     }
 
     /** Smooth vertical roll + crossfade when a digit (hour/minute) updates. */
-    private void drawSmoothDigit(Canvas c, String cur, String prev, float x, float y, Paint p,
+    void drawSmoothDigit(Canvas c, String cur, String prev, float x, float y, Paint p,
                                  long changeUp, long nowUp, float travelPx) {
         if (isStoreThumb || changeUp <= 0L || cur.equals(prev)) {
             c.drawText(cur, x, y, p);
@@ -505,6 +610,18 @@ public class ClockCanvasView extends View {
 
     private void renderFace(Canvas c, int w, int h, int id, float hrS, float minS, float secS, float secProg, int ms,
                             int accent, float nb, SharedPreferences prefs, long nowUp) {
+        if (id >= 22 && id <= 36) {
+            FacesBatchA.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
+            return;
+        }
+        if (id >= 37 && id <= 51) {
+            FacesBatchB.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
+            return;
+        }
+        if (id >= 52 && id <= 61) {
+            FacesPremium.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
+            return;
+        }
         switch (id) {
             case 0: drawStandByDuo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
             case 1: drawModularUltra(c, w, h, accent, nb, prefs, nowUp); break;
@@ -2286,7 +2403,7 @@ public class ClockCanvasView extends View {
     }
 
     // ---- Shared Helpers ----
-    private float fitTextSize(Paint paint, String text, float maxTs, float maxW, float minTs) {
+    float fitTextSize(Paint paint, String text, float maxTs, float maxW, float minTs) {
         paint.setTextSize(maxTs);
         if (text == null || text.length() == 0 || maxW <= 0f) return maxTs;
         float tw = paint.measureText(text);
@@ -2294,11 +2411,11 @@ public class ClockCanvasView extends View {
         return Math.max(minTs, maxTs * (maxW / tw));
     }
 
-    private String luxText() {
+    String luxText() {
         return lightLux >= 0f ? Math.round(lightLux) + " лк" : "— лк";
     }
 
-    private String appendSep(String base, String part) {
+    String appendSep(String base, String part) {
         if (part == null || part.length() == 0) return base;
         return base.length() == 0 ? part : (base + "  •  " + part);
     }
@@ -2314,7 +2431,7 @@ public class ClockCanvasView extends View {
         c.drawLine(cx + s * 0.34f, cy - s * 0.24f, cx + s * 0.18f, cy - s * 0.38f, pStroke);
     }
 
-    private void drawBoltIcon(Canvas c, float cx, float cy, float s, int col) {
+    void drawBoltIcon(Canvas c, float cx, float cy, float s, int col) {
         tmpPath.reset();
         tmpPath.moveTo(cx + s * 0.10f, cy - s * 0.45f);
         tmpPath.lineTo(cx - s * 0.26f, cy + s * 0.06f);
@@ -2402,7 +2519,7 @@ public class ClockCanvasView extends View {
         c.drawRoundRect(rf, 4f, 4f, pFill);
     }
 
-    private void drawCompactAlarmPill(Canvas c, float rightX, float centerY, int h, int accent, float nb, SharedPreferences prefs, boolean showBg) {
+    void drawCompactAlarmPill(Canvas c, float rightX, float centerY, int h, int accent, float nb, SharedPreferences prefs, boolean showBg) {
         boolean on = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
         String txt = on ? two(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + two(prefs.getInt(Prefs.KEY_ALARM_MIN, 30)) : "Выкл";
         float ts = h * 0.04f;

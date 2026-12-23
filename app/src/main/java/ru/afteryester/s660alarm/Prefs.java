@@ -43,6 +43,13 @@ public class Prefs {
     public static final String KEY_W_DAYPROG = "w_dayprog";
     public static final String KEY_W_UPTIME = "w_uptime";
     public static final String KEY_W_NIGHT = "w_night";
+    // v1.5.0 New bedside & telemetry widgets (16 total)
+    public static final String KEY_W_RAM_PCT = "w_ram_pct";
+    public static final String KEY_W_SIGNAL_DBM = "w_signal_dbm";
+    public static final String KEY_W_CPU = "w_cpu";
+    public static final String KEY_W_STORAGE = "w_storage";
+    public static final String KEY_W_YEARPROG = "w_yearprog";
+    public static final String KEY_W_MOON = "w_moon";
     public static final String KEY_SHOW_SECONDS = "show_seconds";
 
     // Smart brightness, Night schedule, Screen sleep & Sound Wake
@@ -89,9 +96,10 @@ public class Prefs {
             "https://afteryester.ru/s660-alarm/version.json";
     public static final String DEFAULT_SITE_BASE = "https://afteryester.ru";
 
-    public static final int FACE_COUNT = 22;
+    public static final int FACE_COUNT = 62;
 
     public static final String[] FACE_NAMES = new String[] {
+            // 0..21 (existing)
             "Стендбай Дуо",
             "Модуль Ультра",
             "Калифорния",
@@ -113,10 +121,57 @@ public class Prefs {
             "Авиационный Прибор",
             "Стекло Градиент",
             "Сканди Утро",
-            "Винтаж Никси"
+            "Винтаж Никси",
+            // 22..27 Эппл (6)
+            "Шёлк Графит",
+            "Палитра Времени",
+            "Рельефный Ультра",
+            "Стеклянная Капля",
+            "Секторная Шкала",
+            "Пульс Света",
+            // 28..33 Гугл (6)
+            "Галька Мята",
+            "Фигурный Обод",
+            "Лента Тона",
+            "Экспрессивный Блок",
+            "Поляна Пиксель",
+            "Кубики Смысла",
+            // 34..39 Минимал (6)
+            "Тихая Линия",
+            "Два Квадрата",
+            "Воздух Бумаги",
+            "Ось Покоя",
+            "Монолит Тени",
+            "Каменный Сад",
+            // 40..45 Ретро (6)
+            "Перекидной Зал",
+            "Фосфорный Эфир",
+            "Магнитная Кассета",
+            "Ламповый Тюнер",
+            "Телеграфный Штамп",
+            "Кинескоп Вечера",
+            // 46..51 Приборы (6)
+            "Альтиметр Орион",
+            "Студийный Пульт",
+            "Предел Оборотов",
+            "Тепловой Мост",
+            "Глубокий Сонар",
+            "Хронометр Бюро",
+            // 52..61 Премиум (10)
+            "Дымчатый Сапфир",
+            "Солнечное Гильоше",
+            "Золотой Турбийон",
+            "Дальномер М",
+            "Вокзальный Мастер",
+            "Керамика Дзэн",
+            "Титановый Хронограф",
+            "Янтарный Горизонт",
+            "Лунный Обсидиан",
+            "Женевский Изумруд"
     };
 
     public static final String[] FACE_CATEGORIES = new String[] {
+            // 0..21
             "Эппл", "Эппл", "Эппл", "Эппл",
             "Гугл", "Гугл",
             "Минимал", "Минимал",
@@ -126,7 +181,20 @@ public class Prefs {
             "Приборы", "Минимал",
             "Ретро", "Приборы",
             "Приборы", "Эппл",
-            "Гугл", "Ретро"
+            "Гугл", "Ретро",
+            // 22..27 Эппл
+            "Эппл", "Эппл", "Эппл", "Эппл", "Эппл", "Эппл",
+            // 28..33 Гугл
+            "Гугл", "Гугл", "Гугл", "Гугл", "Гугл", "Гугл",
+            // 34..39 Минимал
+            "Минимал", "Минимал", "Минимал", "Минимал", "Минимал", "Минимал",
+            // 40..45 Ретро
+            "Ретро", "Ретро", "Ретро", "Ретро", "Ретро", "Ретро",
+            // 46..51 Приборы
+            "Приборы", "Приборы", "Приборы", "Приборы", "Приборы", "Приборы",
+            // 52..61 Премиум
+            "Премиум", "Премиум", "Премиум", "Премиум", "Премиум",
+            "Премиум", "Премиум", "Премиум", "Премиум", "Премиум"
     };
 
     public static final int[] ACCENT_COLORS = new int[] {
@@ -179,7 +247,7 @@ public class Prefs {
     }
 
     public static List<Integer> getEnabledFaces(Context c) {
-        String csv = get(c).getString(KEY_ENABLED_FACES, "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21");
+        String csv = get(c).getString(KEY_ENABLED_FACES, null);
         List<Integer> list = new ArrayList<Integer>();
         Set<Integer> seen = new HashSet<Integer>();
         if (csv != null) {

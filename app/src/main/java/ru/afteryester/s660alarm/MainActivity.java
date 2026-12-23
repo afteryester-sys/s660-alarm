@@ -16,8 +16,11 @@ import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
+import android.os.StatFs;
 import android.os.SystemClock;
+import java.io.RandomAccessFile;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
@@ -53,6 +56,8 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     // Smart ambient light & sleep state
     private float smoothedLux = -1f;
+    private long prevCpuTotal = 0L, prevCpuIdle = 0L;
+    private int lastStorageTick = 0;
     private boolean sensorDarkNight = false;
     private long darkStateSinceUp = 0L;
     private boolean darkCandidate = false;
@@ -706,6 +711,50 @@ public class MainActivity extends Activity implements SensorEventListener {
         clockView.sitePaired = Prefs.get(this).getString(Prefs.KEY_SITE_TOKEN, null) != null;
         clockView.siteOnline = SiteSync.isOnline();
         clockView.siteHealing = SiteSync.isHealing();
+        sampleCpuAndStorage();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void sampleCpuAndStorage() {
+        try {
+            RandomAccessFile raf = new RandomAccessFile("/proc/stat", "r");
+            String line = raf.readLine();
+            raf.close();
+            if (line != null && line.startsWith("cpu ")) {
+                String[] tok = line.trim().split("\\s+");
+                if (tok.length >= 5) {
+                    long user = Long.parseLong(tok[1]);
+                    long nice = Long.parseLong(tok[2]);
+                    long sys = Long.parseLong(tok[3]);
+                    long idle = Long.parseLong(tok[4]);
+                    long iowait = tok.length > 5 ? Long.parseLong(tok[5]) : 0L;
+                    long irq = tok.length > 6 ? Long.parseLong(tok[6]) : 0L;
+                    long sirq = tok.length > 7 ? Long.parseLong(tok[7]) : 0L;
+                    long total = user + nice + sys + idle + iowait + irq + sirq;
+                    long dTotal = total - prevCpuTotal;
+                    long dIdle = idle - prevCpuIdle;
+                    if (prevCpuTotal > 0L && dTotal > 0L) {
+                        int pct = Math.max(0, Math.min(100, Math.round((float) (dTotal - dIdle) * 100f / dTotal)));
+                        clockView.cpuPct = pct;
+                        SiteSync.lastCpuPct = pct;
+                    }
+                    prevCpuTotal = total;
+                    prevCpuIdle = idle;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        // Refresh free internal storage every ~10 metric ticks (~35s)
+        if (lastStorageTick == 0 || lastStorageTick % 10 == 0) {
+            try {
+                StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
+                long availBytes = (long) sf.getAvailableBlocks() * (long) sf.getBlockSize();
+                float freeGb = Math.max(0f, availBytes / (1024f * 1024f * 1024f));
+                clockView.storageFreeGb = freeGb;
+                SiteSync.lastStorageFreeGb = freeGb;
+            } catch (Throwable ignored) {}
+        }
+        lastStorageTick++;
     }
 
     private void hideSystemUI() {

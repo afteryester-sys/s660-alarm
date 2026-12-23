@@ -57,6 +57,8 @@ public class SiteSync {
     public static volatile String lastWifi = "Wi-Fi";
     public static volatile int lastWifiRssi = -100;
     public static volatile int lastWifiPct = 0;
+    public static volatile int lastCpuPct = 0;
+    public static volatile float lastStorageFreeGb = 0f;
     public static volatile float lastLux = -1f;
     public static volatile boolean lastEffectiveNight = false;
     public static volatile boolean lastScreenSleeping = false;
@@ -327,6 +329,12 @@ public class SiteSync {
             w.put("dayprog", p.getBoolean(Prefs.KEY_W_DAYPROG, false));
             w.put("uptime", p.getBoolean(Prefs.KEY_W_UPTIME, false));
             w.put("night", p.getBoolean(Prefs.KEY_W_NIGHT, true));
+            w.put("ramPct", p.getBoolean(Prefs.KEY_W_RAM_PCT, false));
+            w.put("signalDbm", p.getBoolean(Prefs.KEY_W_SIGNAL_DBM, false));
+            w.put("cpu", p.getBoolean(Prefs.KEY_W_CPU, false));
+            w.put("storage", p.getBoolean(Prefs.KEY_W_STORAGE, false));
+            w.put("yearprog", p.getBoolean(Prefs.KEY_W_YEARPROG, false));
+            w.put("moon", p.getBoolean(Prefs.KEY_W_MOON, true));
             cfg.put("widgets", w);
         } catch (Exception ignored) {}
         return cfg;
@@ -408,7 +416,8 @@ public class SiteSync {
             req.put("batteryTemp", batTemp);
             req.put("ramFreeMb", ramFreeMb);
             req.put("ramTotalMb", ramTotalMb);
-            req.put("cpuPct", 0);
+            req.put("cpuPct", lastCpuPct);
+            req.put("storageFreeGb", lastStorageFreeGb);
             req.put("wifiLabel", wifiLabel);
             req.put("wifiRssi", lastWifiRssi);
             req.put("wifiPct", lastWifiPct);
@@ -576,6 +585,12 @@ public class SiteSync {
             if (w.has("dayprog")) ed.putBoolean(Prefs.KEY_W_DAYPROG, w.optBoolean("dayprog"));
             if (w.has("uptime")) ed.putBoolean(Prefs.KEY_W_UPTIME, w.optBoolean("uptime"));
             if (w.has("night")) ed.putBoolean(Prefs.KEY_W_NIGHT, w.optBoolean("night"));
+            if (w.has("ramPct")) ed.putBoolean(Prefs.KEY_W_RAM_PCT, w.optBoolean("ramPct"));
+            if (w.has("signalDbm")) ed.putBoolean(Prefs.KEY_W_SIGNAL_DBM, w.optBoolean("signalDbm"));
+            if (w.has("cpu")) ed.putBoolean(Prefs.KEY_W_CPU, w.optBoolean("cpu"));
+            if (w.has("storage")) ed.putBoolean(Prefs.KEY_W_STORAGE, w.optBoolean("storage"));
+            if (w.has("yearprog")) ed.putBoolean(Prefs.KEY_W_YEARPROG, w.optBoolean("yearprog"));
+            if (w.has("moon")) ed.putBoolean(Prefs.KEY_W_MOON, w.optBoolean("moon"));
         }
 
         ed.commit();
