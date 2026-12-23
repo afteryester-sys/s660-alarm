@@ -40,7 +40,7 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.4.2";
+    public String otaBadge = "v1.7.0";
 
     // Connection & mode state pushed from MainActivity
     public boolean effectiveNightTarget = false;
@@ -98,6 +98,16 @@ public class ClockCanvasView extends View {
     private final SimpleDateFormat fmtDate = new SimpleDateFormat("EEE, d MMMM", new Locale("ru"));
     private final SimpleDateFormat fmtShort = new SimpleDateFormat("EEE d", new Locale("ru"));
     final Calendar cal = Calendar.getInstance();
+
+    // Cached formatted weather strings (rebuilt ONLY when values change — zero onDraw alloc)
+    String wxFullText = "Барнаул · —°C";
+    String wxCompactText = "Барнаул · —°";
+    String wxThumbText = "Барнаул · —°C";
+    private String cachedWxCity = null;
+    private String cachedWxCond = null;
+    private int cachedWxTempRound = Integer.MIN_VALUE;
+    private int cachedWxCode = -1;
+    private boolean cachedWxHas = false;
 
     // Pre-allocated paints & geometry (ZERO alloc in onDraw)
     final Paint pFill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -311,6 +321,47 @@ public class ClockCanvasView extends View {
 
     private String two(int v) {
         return v < 10 ? "0" + v : Integer.toString(v);
+    }
+
+    String two2(int v) {
+        return two(v);
+    }
+
+    void refreshWeatherCache(SharedPreferences prefs) {
+        boolean hasData = prefs.getBoolean(Prefs.KEY_WEATHER_HAS, false);
+        String city = prefs.getString(Prefs.KEY_WEATHER_CITY, "Барнаул");
+        if (city == null || city.length() == 0) city = "Барнаул";
+        int code = prefs.getInt(Prefs.KEY_WEATHER_CODE, 0);
+        int tRound = hasData ? Math.round(prefs.getFloat(Prefs.KEY_WEATHER_TEMP_C, 0f)) : Integer.MIN_VALUE;
+        String cond = hasData ? prefs.getString(Prefs.KEY_WEATHER_LABEL, "") : "";
+        if (cond == null) cond = "";
+
+        if (hasData == cachedWxHas
+                && code == cachedWxCode
+                && tRound == cachedWxTempRound
+                && city.equals(cachedWxCity)
+                && cond.equals(cachedWxCond)) {
+            return;
+        }
+        cachedWxHas = hasData;
+        cachedWxCode = code;
+        cachedWxTempRound = tRound;
+        cachedWxCity = city;
+        cachedWxCond = cond;
+
+        if (hasData) {
+            String tStr = (tRound > 0 ? "+" : "") + tRound + "°C";
+            String tShort = (tRound > 0 ? "+" : "") + tRound + "°";
+            wxThumbText = tStr + " · " + city;
+            wxCompactText = tShort + " " + city;
+            wxFullText = (cond.length() > 0 && !cond.equals("—"))
+                    ? (tStr + " · " + cond + " · " + city)
+                    : (tStr + " · " + city);
+        } else {
+            wxFullText = city + " · —°C";
+            wxCompactText = city + " · —°";
+            wxThumbText = city + " · —°C";
+        }
     }
 
     String dayProgressText() {
@@ -584,10 +635,6 @@ public class ClockCanvasView extends View {
             renderFace(canvas, w, h, activeFace, hrSmooth, minSmooth, secSmooth, secProg, ms, accent, nightBlend, prefs, nowUp);
         }
 
-        if (isStoreThumb && prefs.getBoolean(Prefs.KEY_W_WEATHER, true)) {
-            drawWeatherPill(canvas, w, h, activeFace, accent, nightBlend, prefs);
-        }
-
         if (!isStoreThumb) {
             // Wake ripple glow when awakened by finger snap / sound
             if (wakeRippleT < 1f) {
@@ -599,10 +646,6 @@ public class ClockCanvasView extends View {
 
             if (prefs.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true)) {
                 drawConnectionOverlay(canvas, w, h, nightBlend, nowUp);
-            }
-            boolean showOfflinePill = sitePaired && !siteOnline && prefs.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true);
-            if (!showOfflinePill && prefs.getBoolean(Prefs.KEY_W_WEATHER, true)) {
-                drawWeatherPill(canvas, w, h, activeFace, accent, nightBlend, prefs);
             }
             drawTopEdgeHints(canvas, w, h, accent, nightBlend, prefs);
             if (brightnessHudAlpha > 0.01f) drawBrightnessHud(canvas, w, h, accent);
@@ -620,40 +663,38 @@ public class ClockCanvasView extends View {
                             int accent, float nb, SharedPreferences prefs, long nowUp) {
         if (id >= 22 && id <= 36) {
             FacesBatchA.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
-            return;
-        }
-        if (id >= 37 && id <= 51) {
+        } else if (id >= 37 && id <= 51) {
             FacesBatchB.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
-            return;
-        }
-        if (id >= 52 && id <= 61) {
+        } else if (id >= 52 && id <= 61) {
             FacesPremium.draw(this, c, w, h, id, hrS, minS, secS, secProg, accent, nb, prefs, nowUp);
-            return;
+        } else {
+            switch (id) {
+                case 0: drawStandByDuo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 1: drawModularUltra(c, w, h, accent, nb, prefs, nowUp); break;
+                case 2: drawCalifornia(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+                case 3: drawChronographPro(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+                case 4: drawPixelMaterialYou(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 5: drawGoogleConcentric(c, w, h, minS, secProg, accent, nb, prefs, nowUp); break;
+                case 6: drawNothingDotMatrix(c, w, h, nb, prefs); break;
+                case 7: drawBraunClassic(c, w, h, hrS, minS, secS, nb, prefs); break;
+                case 8: drawRetroFlip(c, w, h, accent, nb, prefs, nowUp); break;
+                case 9: drawCyberHud(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 10: drawAuroraGlass(c, w, h, accent, nb, prefs, nowUp); break;
+                case 11: drawNightEmber(c, w, h, nb, prefs, nowUp); break;
+                case 12: drawMinimalTypo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 13: drawBauhausGeo(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+                case 14: drawAnalogRadar(c, w, h, hrS, minS, secS, accent, nb, prefs, nowUp); break;
+                case 15: drawLunarMidnight(c, w, h, accent, nb, prefs, nowUp); break;
+                case 16: drawKyotoStation(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 17: drawNeonTube(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                case 18: drawAviationDial(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
+                case 19: drawGlassGradient(c, w, h, accent, nb, prefs, nowUp); break;
+                case 20: drawNordicMorning(c, w, h, secProg, accent, nb, prefs, nowUp); break;
+                default: drawVintageNixie(c, w, h, accent, nb, prefs, nowUp); break;
+            }
         }
-        switch (id) {
-            case 0: drawStandByDuo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 1: drawModularUltra(c, w, h, accent, nb, prefs, nowUp); break;
-            case 2: drawCalifornia(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
-            case 3: drawChronographPro(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
-            case 4: drawPixelMaterialYou(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 5: drawGoogleConcentric(c, w, h, minS, secProg, accent, nb, prefs, nowUp); break;
-            case 6: drawNothingDotMatrix(c, w, h, nb, prefs); break;
-            case 7: drawBraunClassic(c, w, h, hrS, minS, secS, nb, prefs); break;
-            case 8: drawRetroFlip(c, w, h, accent, nb, prefs, nowUp); break;
-            case 9: drawCyberHud(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 10: drawAuroraGlass(c, w, h, accent, nb, prefs, nowUp); break;
-            case 11: drawNightEmber(c, w, h, nb, prefs, nowUp); break;
-            case 12: drawMinimalTypo(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 13: drawBauhausGeo(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
-            case 14: drawAnalogRadar(c, w, h, hrS, minS, secS, accent, nb, prefs, nowUp); break;
-            case 15: drawLunarMidnight(c, w, h, accent, nb, prefs, nowUp); break;
-            case 16: drawKyotoStation(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 17: drawNeonTube(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            case 18: drawAviationDial(c, w, h, hrS, minS, secS, accent, nb, prefs); break;
-            case 19: drawGlassGradient(c, w, h, accent, nb, prefs, nowUp); break;
-            case 20: drawNordicMorning(c, w, h, secProg, accent, nb, prefs, nowUp); break;
-            default: drawVintageNixie(c, w, h, accent, nb, prefs, nowUp); break;
-        }
+        // Render extensible embedded widget slots INSIDE each face's own layout & Day/Night palette
+        WidgetRegistry.drawForFace(this, c, w, h, id, accent, nb, prefs);
     }
 
     // ---- 1. Apple StandBy Duo ----
@@ -784,7 +825,7 @@ public class ClockCanvasView extends View {
 
         int cardBg = bCol(0xFF121417, 0xFF0E0303, nb);
         int cardBorder = bCol(0xFF24282E, 0xFF330C0C, nb);
-        float topCardBottom = n > 0 ? h * 0.45f : h * 0.90f;
+        float topCardBottom = n > 0 ? h * 0.455f : h * 0.90f;
         rf.set(w * 0.05f, h * 0.06f, w * 0.95f, topCardBottom);
         pFill.setColor(cardBg);
         c.drawRoundRect(rf, h * 0.04f, h * 0.04f, pFill);
@@ -792,9 +833,9 @@ public class ClockCanvasView extends View {
         pStroke.setColor(cardBorder);
         c.drawRoundRect(rf, h * 0.04f, h * 0.04f, pStroke);
 
-        float timeY = n > 0 ? h * 0.34f : h * 0.56f;
+        float timeY = n > 0 ? h * 0.305f : h * 0.56f;
         pTextBold.setTextAlign(Paint.Align.LEFT);
-        pTextBold.setTextSize(n > 0 ? h * 0.265f : h * 0.34f);
+        pTextBold.setTextSize(n > 0 ? h * 0.245f : h * 0.34f);
         pTextBold.setColor(bCol(0xFFF5F5F7, 0xFFCC1F1F, nb));
         String hmText = hStr + ":" + mStr;
         String prevHm = prevHStr + ":" + prevMStr;
@@ -2308,60 +2349,8 @@ public class ClockCanvasView extends View {
     }
 
     // ---- Top-center Frosted-Glass Connection Status Pill (blinks softly when offline) ----
-    // ---- Regional Weather Pill (ALL 62 watch faces, zero alloc, Day/Night smooth) ----
-    private void drawWeatherPill(Canvas c, int w, int h, int faceId, int accent, float nb, SharedPreferences prefs) {
-        boolean hasData = prefs.getBoolean(Prefs.KEY_WEATHER_HAS, false);
-        String city = prefs.getString(Prefs.KEY_WEATHER_CITY, "Барнаул");
-        if (city == null || city.length() == 0) city = "Барнаул";
-        String txt;
-        int code = prefs.getInt(Prefs.KEY_WEATHER_CODE, 0);
-        if (hasData) {
-            int t = Math.round(prefs.getFloat(Prefs.KEY_WEATHER_TEMP_C, 0f));
-            String tStr = (t > 0 ? "+" : "") + t + "°C";
-            String cond = prefs.getString(Prefs.KEY_WEATHER_LABEL, "");
-            if (isStoreThumb) {
-                txt = tStr + " · " + city;
-            } else {
-                txt = cond != null && cond.length() > 0 && !cond.equals("—")
-                        ? (tStr + " · " + cond + " · " + city)
-                        : (tStr + " · " + city);
-            }
-        } else {
-            txt = city + " · —°C";
-        }
-
-        // Avoid face-specific top-center graphics (24 azimuth tape, 55 rangefinder patch)
-        float cy = (faceId == 24 || faceId == 55) ? h * 0.942f : h * 0.058f;
-        float ph = Math.max(16f, h * 0.062f);
-        float iconS = ph * 0.62f;
-        pTextBold.setTextAlign(Paint.Align.LEFT);
-        float maxTxtW = w * 0.44f;
-        float ts = fitTextSize(pTextBold, txt, ph * 0.48f, maxTxtW, ph * 0.34f);
-        pTextBold.setTextSize(ts);
-        float tw = pTextBold.measureText(txt);
-        float pw = iconS + ph * 0.32f + tw + ph * 0.72f;
-        float left = w * 0.5f - pw * 0.5f;
-        float top = cy - ph * 0.5f;
-
-        // Subtle frosted-glass capsule adapted smoothly to Day/Night
-        rf.set(left, top, left + pw, top + ph);
-        pFill.setColor(bCol(0x880B0F18, 0xAA0C0202, nb));
-        c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, pFill);
-        pStroke.setStrokeWidth(Math.max(1f, ph * 0.036f));
-        pStroke.setColor(bCol(aCol(0xFFFFFFFF, 44), aCol(0xFFDC2626, 75), nb));
-        c.drawRoundRect(rf, ph * 0.5f, ph * 0.5f, pStroke);
-
-        float ix = left + ph * 0.36f + iconS * 0.5f;
-        int iconCol = bCol(0xFFFDE68A, 0xFFCC4433, nb);
-        int textCol = bCol(0xFFF8FAFC, 0xFFD96459, nb);
-        drawWeatherIcon(c, ix, cy, iconS * 0.48f, code, hasData, iconCol, bCol(0xFFCBD5E1, 0xFF993322, nb));
-
-        pTextBold.setColor(textCol);
-        float textBase = cy + ts * 0.35f;
-        c.drawText(txt, left + ph * 0.36f + iconS + ph * 0.24f, textBase, pTextBold);
-    }
-
-    private void drawWeatherIcon(Canvas c, float cx, float cy, float r, int code, boolean hasData, int sunCol, int cloudCol) {
+    // ---- Vector Weather Icon (reused by WidgetRegistry across all 62 watch faces) ----
+    void drawWeatherIcon(Canvas c, float cx, float cy, float r, int code, boolean hasData, int sunCol, int cloudCol) {
         if (!hasData || code == 0 || code == 1) {
             pFill.setColor(sunCol);
             c.drawCircle(cx, cy, r * 0.58f, pFill);
@@ -2639,6 +2628,15 @@ public class ClockCanvasView extends View {
         float barY = h - 13f - pull * 0.65f;
         int handleA = nb > 0.5f ? 62 : Math.round(75 + 95 * Math.min(1f, menuHintAlpha));
         rf.set((w - barW) * 0.5f, barY, (w + barW) * 0.5f, barY + barH);
+        pFill.setColor(aCol(nb > 0.5f ? 0xFF991B1B : 0xFFFFFFFF, handleA));
+        c.drawRoundRect(rf, 3f, 3f, pFill);
+
+        // Subtle right-edge vertical handle indicating left-swipe Alarms drawer
+        float rBarW = 4.5f;
+        float rBarH = 74f;
+        float rBarX = w - 10f;
+        float rBarY = (h - rBarH) * 0.5f;
+        rf.set(rBarX, rBarY, rBarX + rBarW, rBarY + rBarH);
         pFill.setColor(aCol(nb > 0.5f ? 0xFF991B1B : 0xFFFFFFFF, handleA));
         c.drawRoundRect(rf, 3f, 3f, pFill);
 

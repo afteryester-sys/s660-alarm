@@ -25,6 +25,7 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
 import org.json.JSONObject;
 import java.util.List;
 
@@ -34,6 +35,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     public static boolean isInForeground() { return sForeground; }
 
     private ClockCanvasView clockView;
+    private AlarmsDrawerView alarmsDrawer;
     private GestureDetector gestureDetector;
     private SensorManager sensorManager;
     private Sensor lightSensor;
@@ -46,6 +48,7 @@ public class MainActivity extends Activity implements SensorEventListener {
     private boolean draggingVertical = false;
     private boolean draggingHorizontal = false;
     private boolean draggingMenuPull = false;
+    private boolean draggingAlarmsDrawer = false;
     private float downX = 0f, downY = 0f;
     private boolean menuOpenedThisGesture = false;
 
@@ -146,6 +149,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                             evaluateModesAndBrightness(false);
                                             int f = p.getInt(Prefs.KEY_FACE, 0);
                                             if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
+                                            if (alarmsDrawer != null && alarmsDrawer.isOpen()) alarmsDrawer.refresh();
                                             SettingsActivity.notifyRemoteConfigUpdated();
                                         }
                                     });
@@ -325,10 +329,24 @@ public class MainActivity extends Activity implements SensorEventListener {
             }
         } catch (Exception ignored) {}
 
+        FrameLayout root = new FrameLayout(this);
         clockView = new ClockCanvasView(this);
         clockView.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
         clockView.menuHintAlpha = 1f;
-        setContentView(clockView);
+        root.addView(clockView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        alarmsDrawer = new AlarmsDrawerView(this, new AlarmsDrawerView.Listener() {
+            @Override public void onOpenFullAlarms() {
+                openMenu(2);
+            }
+            @Override public void onAlarmsChanged() {
+                evaluateModesAndBrightness(false);
+            }
+        });
+        root.addView(alarmsDrawer, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(root);
 
         setupGestures();
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -560,14 +578,20 @@ public class MainActivity extends Activity implements SensorEventListener {
                     draggingVertical = false;
                     draggingHorizontal = false;
                     draggingMenuPull = false;
+                    draggingAlarmsDrawer = false;
                     menuOpenedThisGesture = false;
                     clockView.menuPullOffsetY = 0f;
                     startDragBrightness = currentBrightness;
                 } else if (act == MotionEvent.ACTION_MOVE) {
                     float dx = ev.getX() - downX;
                     float dyUp = downY - ev.getY();
-                    if (!draggingHorizontal && !draggingVertical && !draggingMenuPull) {
-                        if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dyUp) * 1.25f) {
+                    float rightEdgeZone = Math.max(44f * getResources().getDisplayMetrics().density, w * 0.14f);
+                    boolean startedOnRightEdge = downX >= (w - rightEdgeZone);
+                    if (!draggingHorizontal && !draggingVertical && !draggingMenuPull && !draggingAlarmsDrawer) {
+                        if (startedOnRightEdge && dx < -22f && Math.abs(dx) > Math.abs(dyUp) * 1.15f) {
+                            draggingAlarmsDrawer = true;
+                            if (alarmsDrawer != null) alarmsDrawer.beginDragOpen();
+                        } else if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dyUp) * 1.25f) {
                             draggingHorizontal = true;
                         } else if (downY > h * 0.62f && dyUp > 20f && Math.abs(dyUp) > Math.abs(dx)) {
                             draggingMenuPull = true;
@@ -577,7 +601,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                             draggingVertical = true;
                         }
                     }
-                    if (draggingHorizontal) {
+                    if (draggingAlarmsDrawer) {
+                        if (alarmsDrawer != null) alarmsDrawer.updateDragOpen(dx);
+                    } else if (draggingHorizontal) {
                         clockView.swipeOffsetX = dx;
                         clockView.previewAdjacentFace = getAdjacentFace(dx < 0 ? 1 : -1);
                     } else if (draggingMenuPull) {
@@ -595,7 +621,9 @@ public class MainActivity extends Activity implements SensorEventListener {
                     }
                 } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                     clockView.menuPullOffsetY = 0f;
-                    if (draggingHorizontal) {
+                    if (draggingAlarmsDrawer) {
+                        if (alarmsDrawer != null) alarmsDrawer.finishDragOpen(ev.getX() - downX);
+                    } else if (draggingHorizontal) {
                         float dx = clockView.swipeOffsetX;
                         settleFromX = dx;
                         settleStartUp = SystemClock.uptimeMillis();
@@ -624,6 +652,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                     draggingHorizontal = false;
                     draggingVertical = false;
                     draggingMenuPull = false;
+                    draggingAlarmsDrawer = false;
                 }
                 return true;
             }
@@ -820,7 +849,11 @@ public class MainActivity extends Activity implements SensorEventListener {
         if (hasFocus) hideSystemUI();
     }
 
-    @Override public void onBackPressed() {}
+    @Override public void onBackPressed() {
+        if (alarmsDrawer != null && alarmsDrawer.isOpen()) {
+            alarmsDrawer.close();
+        }
+    }
 
     @Override
     public void onSensorChanged(SensorEvent event) {

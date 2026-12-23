@@ -419,10 +419,87 @@ public class OtaUpdater {
         }
     }
 
+    private static final String KINGO_POLICY_FN =
+            "s660_apply_kingo_policy() {\n" +
+            "  CFG=/data/data/kingoroot.supersu/files/supersu.cfg\n" +
+            "  if [ -f \"$CFG\" ]; then\n" +
+            "    [ -f \"${CFG}.s660bak\" ] || cp \"$CFG\" \"${CFG}.s660bak\" 2>/dev/null || true\n" +
+            "    TMP=/data/local/tmp/s660_supersu_tmp.cfg\n" +
+            "    : > \"$TMP\"\n" +
+            "    CR=$(printf '\\r')\n" +
+            "    SEC=\"\"\n" +
+            "    SEEN_DEF=0; DEF_A=0; DEF_N=0\n" +
+            "    SEEN_APP=0; APP_A=0; APP_N=0\n" +
+            "    while IFS= read -r LINE || [ -n \"$LINE\" ]; do\n" +
+            "      LINE=\"${LINE%$CR}\"\n" +
+            "      case \"$LINE\" in\n" +
+            "        \\[*\\])\n" +
+            "          if [ \"$SEC\" = \"default\" ]; then\n" +
+            "            [ \"$DEF_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
+            "            [ \"$DEF_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then\n" +
+            "            [ \"$APP_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
+            "            [ \"$APP_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "          fi\n" +
+            "          case \"$LINE\" in\n" +
+            "            \"[default]\") SEC=\"default\"; SEEN_DEF=1 ;;\n" +
+            "            \"[ru.afteryester.s660alarm]\") SEC=\"ru.afteryester.s660alarm\"; SEEN_APP=1 ;;\n" +
+            "            *) SEC=\"other\" ;;\n" +
+            "          esac\n" +
+            "          printf '%s\\n' \"$LINE\" >> \"$TMP\"\n" +
+            "          ;;\n" +
+            "        access=*)\n" +
+            "          if [ \"$SEC\" = \"default\" ]; then printf 'access=1\\n' >> \"$TMP\"; DEF_A=1\n" +
+            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then printf 'access=1\\n' >> \"$TMP\"; APP_A=1\n" +
+            "          else printf '%s\\n' \"$LINE\" >> \"$TMP\"; fi\n" +
+            "          ;;\n" +
+            "        notify=*)\n" +
+            "          if [ \"$SEC\" = \"default\" ]; then printf 'notify=0\\n' >> \"$TMP\"; DEF_N=1\n" +
+            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then printf 'notify=0\\n' >> \"$TMP\"; APP_N=1\n" +
+            "          else printf '%s\\n' \"$LINE\" >> \"$TMP\"; fi\n" +
+            "          ;;\n" +
+            "        *)\n" +
+            "          printf '%s\\n' \"$LINE\" >> \"$TMP\"\n" +
+            "          ;;\n" +
+            "      esac\n" +
+            "    done < \"$CFG\"\n" +
+            "    if [ \"$SEC\" = \"default\" ]; then\n" +
+            "      [ \"$DEF_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
+            "      [ \"$DEF_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "    elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then\n" +
+            "      [ \"$APP_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
+            "      [ \"$APP_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "    fi\n" +
+            "    if [ \"$SEEN_DEF\" = \"0\" ]; then\n" +
+            "      printf '\\n[default]\\naccess=1\\nnotify=0\\n' >> \"$TMP\"\n" +
+            "    fi\n" +
+            "    if [ \"$SEEN_APP\" = \"0\" ]; then\n" +
+            "      set -- $(ls -ldn /data/data/ru.afteryester.s660alarm 2>/dev/null)\n" +
+            "      APP_UID=\"$2\"\n" +
+            "      case \"$APP_UID\" in ''|*[!0-9]*) APP_UID=\"\" ;; *) [ \"$APP_UID\" -lt 10000 ] && case \"$3\" in ''|*[!0-9]*) ;; *) [ \"$3\" -ge 10000 ] && APP_UID=\"$3\" ;; esac ;; esac\n" +
+            "      case \"$APP_UID\" in ''|*[!0-9]*) APP_UID=116 ;; esac\n" +
+            "      printf '\\n[ru.afteryester.s660alarm]\\nuid=%s\\naccess=1\\nnotify=0\\n' \"$APP_UID\" >> \"$TMP\"\n" +
+            "    fi\n" +
+            "    if [ -s \"$TMP\" ]; then\n" +
+            "      cat \"$TMP\" > \"$CFG\"\n" +
+            "      chmod 600 \"$CFG\"\n" +
+            "      echo \"cfg=updated\" >> /data/local/tmp/s660_ota_res.log\n" +
+            "    fi\n" +
+            "    rm -f \"$TMP\"\n" +
+            "  fi\n" +
+            "  DB=/data/data/kingoroot.supersu/databases/su.sqlite\n" +
+            "  if [ -f \"$DB\" ] && command -v sqlite3 >/dev/null 2>&1; then\n" +
+            "    sqlite3 \"$DB\" \"UPDATE uid_policy SET allow=1, notification=0 WHERE package_name='ru.afteryester.s660alarm';\" 2>/dev/null || true\n" +
+            "    sqlite3 \"$DB\" \"UPDATE settings SET value='1' WHERE key='default_access';\" 2>/dev/null || true\n" +
+            "  fi\n" +
+            "}\n";
+
     private static boolean installViaRoot(String apkPath) {
         try {
             Process p = Runtime.getRuntime().exec("su");
             DataOutputStream os = new DataOutputStream(p.getOutputStream());
+            os.writeBytes(KINGO_POLICY_FN);
+            os.writeBytes("s660_apply_kingo_policy\n");
             os.writeBytes("chmod 644 " + apkPath + "\n");
             os.writeBytes("cp " + apkPath + " /data/local/tmp/s660_alarm_update.apk\n");
             os.writeBytes("chmod 644 /data/local/tmp/s660_alarm_update.apk\n");
@@ -430,7 +507,7 @@ public class OtaUpdater {
             os.writeBytes("echo \"$RES\" > /data/local/tmp/s660_ota_res.log\n");
             os.writeBytes("echo \"$RES\"\n");
             os.writeBytes("rm -f /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("case \"$RES\" in *Success*) (sleep 2; CFG=/data/data/kingoroot.supersu/files/supersu.cfg; if [ -f \"$CFG\" ] && ! grep -q ru.afteryester.s660alarm \"$CFG\"; then printf '\\n[ru.afteryester.s660alarm]\\nuid=116\\naccess=1\\nnotify=0\\n' >> \"$CFG\"; chmod 600 \"$CFG\"; fi; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) & ;; esac\n");
+            os.writeBytes("case \"$RES\" in *Success*) (sleep 2; s660_apply_kingo_policy; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) </dev/null >/dev/null 2>&1 & ;; esac\n");
             os.writeBytes("exit\n");
             os.flush();
             os.close();
