@@ -23,7 +23,8 @@ public class ClockSyncService extends Service {
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            boolean fg = MainActivity.isInForeground() || SettingsActivity.isInForeground();
+            boolean fg = (MainActivity.isInForeground() || SettingsActivity.isInForeground())
+                    && PowerHelper.isScreenInteractive(ClockSyncService.this);
             if (!fg && Prefs.get(ClockSyncService.this).getString(Prefs.KEY_SITE_TOKEN, null) != null) {
                 refreshMetrics();
                 new Thread(new Runnable() {
@@ -62,7 +63,6 @@ public class ClockSyncService extends Service {
             Prefs.get(this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
             Prefs.markConfigDirty(this);
             PowerHelper.hardwareWakeAndUnlock(this);
-            bringClockToFront();
             ClockLogger.log(this, "web", "screen", "ok", "Экран разбужен (фон)", "Команда с сайта при выкл. экране");
         } else if ("screen_off".equals(type)) {
             Prefs.get(this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, true).commit();

@@ -1,15 +1,21 @@
 package ru.afteryester.s660alarm;
 
+import android.app.KeyguardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import java.io.DataOutputStream;
 import java.util.Calendar;
 
 /**
- * Schedule evaluation, root lock/unlock, screen wake, and Wi-Fi self-healing helpers (API 19).
+ * Schedule evaluation, safe wake/unlock (WakeLock + Keyguard first, root fallback only if still off),
+ * debounced root lock, and Wi-Fi self-healing helpers (API 19).
  */
 public class PowerHelper {
+    private static volatile long lastWakeUpMs = 0L;
+    private static volatile long lastLockUpMs = 0L;
     public static int parseTimeToMinutes(String hhmm, int fallbackMin) {
         if (hhmm == null) return fallbackMin;
         try {
@@ -94,58 +100,89 @@ public class PowerHelper {
         }
     }
 
-    public static void hardwareWakeAndUnlock(final Context c) {
+    @SuppressWarnings("deprecation")
+    public static boolean isScreenInteractive(Context c) {
         try {
             PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isScreenOn();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    public static void dismissKeyguardLegacy(Context c) {
+        try {
+            KeyguardManager km = (KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+            if (km != null) {
+                KeyguardManager.KeyguardLock kl = km.newKeyguardLock("s660alarm:unlock");
+                kl.disableKeyguard();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    public static void hardwareWakeAndUnlock(final Context c) {
+        final long now = SystemClock.uptimeMillis();
+        if (now - lastWakeUpMs < 1200L) return;
+        lastWakeUpMs = now;
+
+        final Context appCtx = c.getApplicationContext();
+
+        // Step 1: Root-free hardware wake via WakeLock (reliable on MT6582 KitKat)
+        try {
+            PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 @SuppressWarnings("deprecation")
                 PowerManager.WakeLock wl = pm.newWakeLock(
-                        PowerManager.FULL_WAKE_LOCK
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
                                 | PowerManager.ACQUIRE_CAUSES_WAKEUP
                                 | PowerManager.ON_AFTER_RELEASE,
                         "s660alarm:wakeup"
                 );
-                wl.acquire(4500L);
+                wl.acquire(6000L);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
 
+        // Step 2: Root-free Keyguard dismiss & bring MainActivity forward with FLAG_TURN_SCREEN_ON
+        dismissKeyguardLegacy(appCtx);
+        try {
+            Intent i = new Intent(appCtx, MainActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            i.putExtra(MainActivity.EXTRA_WAKE_NOW, true);
+            appCtx.startActivity(i);
+        } catch (Throwable ignored) {}
+
+        // Step 3: Only fall back to root keyevent 26 if screen is STILL genuinely off after 650ms
+        // (avoids the race where ACQUIRE_CAUSES_WAKEUP wakes the screen and keyevent 26 toggles it right back OFF)
         new Thread(new Runnable() {
             @Override public void run() {
-                PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-                boolean isOn = false;
-                try {
-                    if (pm != null) {
-                        @SuppressWarnings("deprecation")
-                        boolean screen = pm.isScreenOn();
-                        isOn = screen;
-                    }
-                } catch (Exception ignored) {}
-                if (!isOn) {
-                    // Android 4.4.2 (KitKat) does not have keyevent 224 (WAKEUP); keyevent 26 toggles screen on cleanly when asleep
-                    runRootCmd("input keyevent 26", 4000L);
+                try { Thread.sleep(650L); } catch (InterruptedException ignored) {}
+                if (!isScreenInteractive(appCtx)) {
+                    boolean ok = runRootCmd("input keyevent 26", 4000L);
+                    ClockLogger.log(appCtx, "screen", ok ? "ok" : "warn",
+                            ok ? "Экран разбужен (root)" : "Ошибка пробуждения (root)",
+                            ok ? "Резервная команда keyevent 26 выполнена" : "Проверьте права root");
                 }
             }
         }).start();
     }
 
     public static void hardwareLockScreen(final Context c) {
+        final long now = SystemClock.uptimeMillis();
+        if (now - lastLockUpMs < 1800L) return;
+        lastLockUpMs = now;
+
+        final Context appCtx = c.getApplicationContext();
         new Thread(new Runnable() {
             @Override public void run() {
-                PowerManager pm = (PowerManager) c.getSystemService(Context.POWER_SERVICE);
-                boolean isOn = true;
-                try {
-                    if (pm != null) {
-                        @SuppressWarnings("deprecation")
-                        boolean screen = pm.isScreenOn();
-                        isOn = screen;
-                    }
-                } catch (Exception ignored) {}
-                if (isOn) {
-                    boolean ok = runRootCmd("input keyevent 26", 4000L);
-                    ClockLogger.log(c, "screen", ok ? "ok" : "warn",
-                            ok ? "Экран заблокирован (root)" : "Не удалось заблокировать экран",
-                            ok ? "Отправлена команда блокировки питания" : "Root-команда вернула ошибку");
+                if (!isScreenInteractive(appCtx)) {
+                    ClockLogger.log(appCtx, "screen", "info", "Экран уже выключен", "Повторная блокировка не требуется");
+                    return;
                 }
+                boolean ok = runRootCmd("input keyevent 26", 4000L);
+                ClockLogger.log(appCtx, "screen", ok ? "ok" : "warn",
+                        ok ? "Экран заблокирован (root)" : "Не удалось заблокировать экран",
+                        ok ? "Отправлена команда блокировки питания" : "Root-команда вернула ошибку");
             }
         }).start();
     }

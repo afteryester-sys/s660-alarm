@@ -214,14 +214,18 @@ public class SettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activeTab = Math.max(0, Math.min(4, getIntent().getIntExtra(EXTRA_INITIAL_TAB, 0)));
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+        );
         OtaUpdater.sanitizeStaleStatus(this);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(0xFF0A0E17);
-        root.setPadding(16, 12, 16, 10);
+        root.setPadding(dp(12), dp(8), dp(12), dp(6));
 
-        // Top pill-slider bar (matching Screenshot 2 capsule rail style, dark glass for bedside)
+        // Top pill-slider bar — finger-friendly 44dp+ targets
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -231,9 +235,9 @@ public class SettingsActivity extends Activity {
         GradientDrawable railBg = new GradientDrawable();
         railBg.setColor(0xFF151C2B);
         railBg.setCornerRadius(999f);
-        railBg.setStroke(1, 0xFF28344B);
+        railBg.setStroke(dp(1), 0xFF2A3854);
         railScroll.setBackground(railBg);
-        railScroll.setPadding(4, 4, 4, 4);
+        railScroll.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         tabButtonsHost = new LinearLayout(this);
         tabButtonsHost.setOrientation(LinearLayout.HORIZONTAL);
@@ -241,30 +245,33 @@ public class SettingsActivity extends Activity {
         railScroll.addView(tabButtonsHost);
 
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        rlp.rightMargin = 10;
+        rlp.rightMargin = dp(8);
         topRow.addView(railScroll, rlp);
 
         LinearLayout closeBtn = new LinearLayout(this);
         closeBtn.setOrientation(LinearLayout.HORIZONTAL);
-        closeBtn.setGravity(Gravity.CENTER_VERTICAL);
+        closeBtn.setGravity(Gravity.CENTER);
         GradientDrawable closeBg = new GradientDrawable();
         closeBg.setColor(0xFF1E293B);
         closeBg.setCornerRadius(999f);
+        closeBg.setStroke(dp(1), 0xFF334155);
         closeBtn.setBackground(closeBg);
-        closeBtn.setPadding(12, 9, 16, 9);
+        closeBtn.setPadding(dp(14), 0, dp(16), 0);
+        closeBtn.setMinimumHeight(dp(44));
         closeBtn.setClickable(true);
         closeBtn.setFocusable(true);
-        closeBtn.addView(new TabIconView(this, 4, 0xFFF8FAFC), new LinearLayout.LayoutParams(dp(15), dp(15)));
-        TextView closeTv = labelTv("Часы", 13f, 0xFFF8FAFC);
+        closeBtn.addView(new TabIconView(this, 4, 0xFFF8FAFC), new LinearLayout.LayoutParams(dp(17), dp(17)));
+        TextView closeTv = labelTv("Часы", 13.5f, 0xFFF8FAFC);
         closeTv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         LinearLayout.LayoutParams ctlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ctlp.leftMargin = 4;
+        ctlp.leftMargin = dp(5);
         closeBtn.addView(closeTv, ctlp);
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
-        topRow.addView(closeBtn);
+        topRow.addView(closeBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)));
         root.addView(topRow);
 
         contentScroll = new ScrollView(this) {
@@ -334,25 +341,25 @@ public class SettingsActivity extends Activity {
             boolean act = (i == activeTab);
             LinearLayout tab = new LinearLayout(this);
             tab.setOrientation(LinearLayout.HORIZONTAL);
-            tab.setGravity(Gravity.CENTER_VERTICAL);
+            tab.setGravity(Gravity.CENTER);
             GradientDrawable tbg = new GradientDrawable();
             tbg.setColor(act ? 0xFFF8FAFC : 0x00000000);
             tbg.setCornerRadius(999f);
             tab.setBackground(tbg);
-            tab.setPadding(12, 9, 13, 9);
-            tab.setMinimumHeight(38);
+            tab.setPadding(dp(14), 0, dp(15), 0);
+            tab.setMinimumHeight(dp(40));
             tab.setClickable(true);
             tab.setFocusable(true);
 
             int iconCol = act ? 0xFF2563EB : 0xFF94A3B8;
-            tab.addView(new TabIconView(this, iconTypes[i], iconCol), new LinearLayout.LayoutParams(dp(15), dp(15)));
+            tab.addView(new TabIconView(this, iconTypes[i], iconCol), new LinearLayout.LayoutParams(dp(17), dp(17)));
 
-            TextView tv = labelTv(labels[i], 13f, act ? 0xFF0F172A : 0xFF94A3B8);
+            TextView tv = labelTv(labels[i], 13.5f, act ? 0xFF0F172A : 0xFFCBD5E1);
             tv.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
             tv.setSingleLine(true);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            tlp.leftMargin = 6;
+            tlp.leftMargin = dp(6);
             tab.addView(tv, tlp);
 
             tab.setOnClickListener(new View.OnClickListener() {
@@ -363,8 +370,8 @@ public class SettingsActivity extends Activity {
                 }
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = 2;
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+            lp.rightMargin = dp(3);
             tabButtonsHost.addView(tab, lp);
         }
     }
@@ -411,7 +418,8 @@ public class SettingsActivity extends Activity {
         LinearLayout card = makeCard();
         card.addView(cardTitle("Быстрое управление"));
 
-        final Switch nightSw = makeSwitch("Ночной режим (тёмно-красный экран)", prefs.getBoolean(Prefs.KEY_NIGHT_MODE, false));
+        final Switch nightSw = new Switch(this);
+        nightSw.setChecked(prefs.getBoolean(Prefs.KEY_NIGHT_MODE, false));
         nightSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) {
                 if (updatingNightSwitch) return;
@@ -420,13 +428,13 @@ public class SettingsActivity extends Activity {
                 applyWindowBrightness();
             }
         });
-        card.addView(nightSw);
+        card.addView(wrapSwitchRow("Ночной режим", "Тёмно-красный экран для спальни", nightSw));
 
-        final TextView brLbl = labelTv("Яркость экрана: " + Math.round(prefs.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f) * 100) + "%", 14f, 0xFFE2E8F0);
-        brLbl.setPadding(0, 10, 0, 4);
+        final TextView brLbl = labelTv("Яркость экрана: " + Math.round(prefs.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f) * 100) + "%", 14.5f, 0xFFE2E8F0);
+        brLbl.setPadding(0, dp(10), 0, dp(4));
         card.addView(brLbl);
 
-        SeekBar sb = new SeekBar(this);
+        final SeekBar sb = new SeekBar(this);
         sb.setMax(96);
         sb.setProgress(Math.max(0, Math.min(96, Math.round(prefs.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f) * 100) - 4)));
         sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -436,21 +444,12 @@ public class SettingsActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar seekBar) { suppressTabSwipe = true; }
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
                 suppressTabSwipe = false;
-                float nb = (seekBar.getProgress() + 4) / 100f;
-                SharedPreferences.Editor ed = prefs.edit().putFloat(Prefs.KEY_BRIGHTNESS, nb);
-                boolean exitNight = nb >= 0.22f && nightSw.isChecked();
-                if (exitNight) ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
-                ed.commit();
-                Prefs.markConfigDirty(SettingsActivity.this);
-                if (exitNight) {
-                    updatingNightSwitch = true;
-                    nightSw.setChecked(false);
-                    updatingNightSwitch = false;
-                }
-                applyWindowBrightness();
+                commitBrightnessFromSeek(prefs, seekBar.getProgress(), nightSw);
             }
         });
-        card.addView(sb);
+        card.addView(wrapSeekWithSteppers(sb, 8, new Runnable() {
+            @Override public void run() { commitBrightnessFromSeek(prefs, sb.getProgress(), nightSw); }
+        }));
 
         card.addView(sectionSub("Акцентный цвет"));
         card.addView(buildAccentRow(prefs));
@@ -460,31 +459,31 @@ public class SettingsActivity extends Activity {
 
         contentHost.addView(card, cardLp());
 
-        // Quick Actions row
+        // Quick Actions card — big 2x3 finger-friendly button grid
         LinearLayout actionsCard = makeCard();
         int curFace = prefs.getInt(Prefs.KEY_FACE, 0);
         String faceName = (curFace >= 0 && curFace < Prefs.FACE_COUNT) ? Prefs.FACE_NAMES[curFace] : "—";
-        actionsCard.addView(labelTv("Активный циферблат: " + faceName, 14f, 0xFFF8FAFC));
-        actionsCard.addView(labelTv("Будильник: " + AlarmHelper.getCountdownText(this), 13.5f, 0xFF93C5FD));
+        actionsCard.addView(labelTv("Активный циферблат: " + faceName, 15f, 0xFFF8FAFC));
+        actionsCard.addView(labelTv("Будильник: " + AlarmHelper.getCountdownText(this), 14f, 0xFF93C5FD));
         actionsCard.addView(labelTv("OTA: v" + OtaUpdater.getLocalVersionName(this) + " • " + prefs.getString(Prefs.KEY_OTA_LAST_STATUS, "Готово"), 13f, 0xFF94A3B8));
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setPadding(0, 12, 0, 0);
+        btnRow.setPadding(0, dp(12), 0, 0);
 
-        Button facesBtn = pillBtn("Сменить стиль", 0xFF2563EB, 0xFFFFFFFF, 13f);
+        Button facesBtn = pillBtn("Сменить стиль", 0xFF2563EB, 0xFFFFFFFF, 14f);
         facesBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activeTab = 1; renderCurrentTab(); }
         });
-        btnRow.addView(facesBtn, rowBtnLp(8));
+        btnRow.addView(facesBtn, rowBtnLp(dp(8), dp(48)));
 
-        Button alBtn = pillBtn("Будильники", 0xFF1E293B, 0xFFF8FAFC, 13f);
+        Button alBtn = pillBtn("Будильники", 0xFF1E293B, 0xFFF8FAFC, 14f);
         alBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { activeTab = 2; renderCurrentTab(); }
         });
-        btnRow.addView(alBtn, rowBtnLp(8));
+        btnRow.addView(alBtn, rowBtnLp(dp(8), dp(48)));
 
-        Button testBtn = pillBtn("Тест звонка", 0xFF334155, 0xFFF8FAFC, 13f);
+        Button testBtn = pillBtn("Тест звонка", 0xFF334155, 0xFFF8FAFC, 14f);
         testBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent ring = new Intent(SettingsActivity.this, AlarmRingActivity.class);
@@ -493,15 +492,15 @@ public class SettingsActivity extends Activity {
                 startActivity(ring);
             }
         });
-        btnRow.addView(testBtn, rowBtnLp(0));
+        btnRow.addView(testBtn, rowBtnLp(0, dp(48)));
         actionsCard.addView(btnRow);
 
-        // Screen power & reconnect row
+        // Screen power & reconnect row (bigger 48dp buttons)
         LinearLayout pwrRow = new LinearLayout(this);
         pwrRow.setOrientation(LinearLayout.HORIZONTAL);
-        pwrRow.setPadding(0, 8, 0, 0);
+        pwrRow.setPadding(0, dp(8), 0, 0);
 
-        Button sleepBtn = pillBtn("Выкл. экран", 0xFF1E293B, 0xFFFCA5A5, 12.5f);
+        Button sleepBtn = pillBtn("Сон экрана", 0xFF1E293B, 0xFFFCA5A5, 13.5f);
         sleepBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 prefs.edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, true).commit();
@@ -510,25 +509,25 @@ public class SettingsActivity extends Activity {
                 finish();
             }
         });
-        pwrRow.addView(sleepBtn, rowBtnLp(6));
+        pwrRow.addView(sleepBtn, rowBtnLp(dp(8), dp(48)));
 
-        Button lockBtn = pillBtn("Блокировать", 0xFF1E293B, 0xFFE2E8F0, 12.5f);
+        Button lockBtn = pillBtn("Блокировать", 0xFF1E293B, 0xFFE2E8F0, 13.5f);
         lockBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 PowerHelper.hardwareLockScreen(SettingsActivity.this);
                 toast("Блокирую экран...");
             }
         });
-        pwrRow.addView(lockBtn, rowBtnLp(6));
+        pwrRow.addView(lockBtn, rowBtnLp(dp(8), dp(48)));
 
-        Button recBtn = pillBtn("Переподкл.", 0xFF0EA5E9, 0xFF05131E, 12.5f);
+        Button recBtn = pillBtn("Переподкл.", 0xFF0EA5E9, 0xFF05131E, 13.5f);
         recBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 SiteSync.forceResetAndReconnect(SettingsActivity.this);
                 toast("Переподключение запущено");
             }
         });
-        pwrRow.addView(recBtn, rowBtnLp(0));
+        pwrRow.addView(recBtn, rowBtnLp(0, dp(48)));
         actionsCard.addView(pwrRow);
         contentHost.addView(actionsCard, cardLp());
     }
@@ -537,29 +536,29 @@ public class SettingsActivity extends Activity {
     private void buildFacesTab() {
         final SharedPreferences prefs = Prefs.get(this);
 
-        // Sub-tab pill bar inside Циферблаты
+        // Sub-tab pill bar inside Циферблаты (42dp touch height)
         LinearLayout subRow = new LinearLayout(this);
         subRow.setOrientation(LinearLayout.HORIZONTAL);
         subRow.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable subBg = new GradientDrawable();
         subBg.setColor(0xFF151C2B);
         subBg.setCornerRadius(999f);
-        subBg.setStroke(1, 0xFF28344B);
+        subBg.setStroke(dp(1), 0xFF28344B);
         subRow.setBackground(subBg);
-        subRow.setPadding(4, 4, 4, 4);
+        subRow.setPadding(dp(4), dp(4), dp(4), dp(4));
         String[] subNames = new String[] { "Стили (" + Prefs.FACE_COUNT + ")", "Виджеты (10)", "Будильники" };
         for (int i = 0; i < subNames.length; i++) {
             final int sIdx = i;
             boolean act = (facesSubTab == i);
-            Button sb = pillBtn(subNames[i], act ? 0xFF2563EB : 0x00000000, act ? 0xFFFFFFFF : 0xFF94A3B8, 12.5f);
-            sb.setPadding(16, 8, 16, 8);
+            Button sb = pillBtn(subNames[i], act ? 0xFF2563EB : 0x00000000, act ? 0xFFFFFFFF : 0xFFCBD5E1, 13.5f);
+            sb.setPadding(dp(12), 0, dp(12), 0);
             sb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     facesSubTab = sIdx;
                     renderCurrentTab();
                 }
             });
-            subRow.addView(sb, rowBtnLp(i < 2 ? 4 : 0));
+            subRow.addView(sb, rowBtnLp(i < 2 ? dp(4) : 0, dp(40)));
         }
         contentHost.addView(subRow, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -572,11 +571,11 @@ public class SettingsActivity extends Activity {
             return;
         }
 
-        // Sub-tab 0: Стили (12) + Day/Night preview switcher
+        // Sub-tab 0: Стили (22) + Day/Night preview switcher
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(0, 10, 0, 8);
+        bar.setPadding(0, dp(10), 0, dp(8));
 
         HorizontalScrollView catScroll = new HorizontalScrollView(this);
         catScroll.setHorizontalScrollBarEnabled(false);
@@ -587,11 +586,11 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < cats.length; i++) {
             final String cat = cats[i];
             boolean act = cat.equals(selectedCat);
-            Button cb = pillBtn(labels[i], act ? 0xFFF8FAFC : 0xFF161D2C, act ? 0xFF0A0E17 : 0xFF94A3B8, 12f);
-            cb.setPadding(12, 7, 12, 7);
+            Button cb = pillBtn(labels[i], act ? 0xFFF8FAFC : 0xFF161D2C, act ? 0xFF0A0E17 : 0xFFCBD5E1, 13f);
+            cb.setPadding(dp(14), 0, dp(14), 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = 6;
+                    LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+            lp.rightMargin = dp(6);
             cb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     selectedCat = cat;
@@ -605,8 +604,8 @@ public class SettingsActivity extends Activity {
 
         Button nightPrevBtn = pillBtn(previewNightFaces ? "Ночь" : "День",
                 previewNightFaces ? 0xFF7F1D1D : 0xFF1E293B,
-                previewNightFaces ? 0xFFFECACA : 0xFFFDE68A, 12f);
-        nightPrevBtn.setPadding(14, 7, 14, 7);
+                previewNightFaces ? 0xFFFECACA : 0xFFFDE68A, 13f);
+        nightPrevBtn.setPadding(dp(16), 0, dp(16), 0);
         nightPrevBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 previewNightFaces = !previewNightFaces;
@@ -614,12 +613,12 @@ public class SettingsActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        nlp.leftMargin = 8;
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(38));
+        nlp.leftMargin = dp(8);
         bar.addView(nightPrevBtn, nlp);
         contentHost.addView(bar);
 
-        // 3-column live watchface grid
+        // 2-column spacious live watchface grid (huge thumb-friendly cards on 960x540 landscape)
         final int activeFace = prefs.getInt(Prefs.KEY_FACE, 0);
         final List<Integer> enabled = Prefs.getEnabledFaces(this);
         LinearLayout row = null;
@@ -627,12 +626,12 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < Prefs.FACE_COUNT; i++) {
             if (!"ALL".equals(selectedCat) && !Prefs.FACE_CATEGORIES[i].equals(selectedCat)) continue;
             final int id = i;
-            if (col % 3 == 0) {
+            if (col % 2 == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                rlp.bottomMargin = 10;
+                rlp.bottomMargin = dp(12);
                 contentHost.addView(row, rlp);
             }
             boolean isActive = (id == activeFace);
@@ -642,49 +641,46 @@ public class SettingsActivity extends Activity {
             card.setOrientation(LinearLayout.VERTICAL);
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(0xFF131926);
-            bg.setCornerRadius(14f);
-            bg.setStroke(isActive ? 3 : 1, isActive ? 0xFF38BDF8 : 0xFF263147);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(isActive ? dp(2) : dp(1), isActive ? 0xFF38BDF8 : 0xFF263147);
             card.setBackground(bg);
-            card.setPadding(8, 8, 8, 8);
+            card.setPadding(dp(10), dp(10), dp(10), dp(10));
 
             ClockCanvasView thumb = new ClockCanvasView(this);
             thumb.isStoreThumb = true;
             thumb.forcedFaceId = id;
             thumb.forcedNightPreview = previewNightFaces;
-            card.addView(thumb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 118));
+            thumb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    applyFaceAndClose(prefs, id);
+                }
+            });
+            card.addView(thumb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(112)));
 
-            TextView name = labelTv(Prefs.FACE_NAMES[id], 13f, 0xFFF1F5F9);
-            name.setPadding(4, 6, 4, 2);
+            TextView name = labelTv(Prefs.FACE_NAMES[id], 15f, 0xFFF1F5F9);
+            name.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            name.setPadding(dp(4), dp(8), dp(4), dp(6));
             card.addView(name);
 
             LinearLayout btns = new LinearLayout(this);
             btns.setOrientation(LinearLayout.HORIZONTAL);
             Button applyBtn = pillBtn(isActive ? "Активен" : "Выбрать",
-                    isActive ? 0xFFF8FAFC : 0xFF2563EB, isActive ? 0xFF0A0E17 : 0xFFFFFFFF, 12f);
+                    isActive ? 0xFFF8FAFC : 0xFF2563EB, isActive ? 0xFF0A0E17 : 0xFFFFFFFF, 13.5f);
             applyBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    prefs.edit().putInt(Prefs.KEY_FACE, id).putBoolean(Prefs.KEY_NIGHT_MODE, previewNightFaces).commit();
-                    List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
-                    if (!cur.contains(id)) {
-                        cur.add(id);
-                        Prefs.setEnabledFaces(SettingsActivity.this, cur);
-                    }
-                    Prefs.markConfigDirty(SettingsActivity.this);
-                    ClockLogger.log(SettingsActivity.this, "config", "ok", "Сменён циферблат", Prefs.FACE_NAMES[id]);
-                    toast("Установлен: " + Prefs.FACE_NAMES[id]);
-                    finish();
+                    applyFaceAndClose(prefs, id);
                 }
             });
-            btns.addView(applyBtn, new LinearLayout.LayoutParams(0, 38, 1.1f));
+            btns.addView(applyBtn, new LinearLayout.LayoutParams(0, dp(44), 1.15f));
 
-            Button toggleBtn = pillBtn(inCarousel ? "В ленте" : "+ Лента",
-                    0xFF1F2A3E, inCarousel ? 0xFF34D399 : 0xFF94A3B8, 11f);
+            Button toggleBtn = pillBtn(inCarousel ? "В ленте" : "+ В ленту",
+                    0xFF1F2A3E, inCarousel ? 0xFF34D399 : 0xFFCBD5E1, 13f);
             if (inCarousel) {
                 GradientDrawable tbBg = (GradientDrawable) toggleBtn.getBackground();
-                tbBg.setStroke(2, 0xFF34D399);
+                tbBg.setStroke(dp(1), 0xFF34D399);
             }
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, 38, 0.9f);
-            tlp.leftMargin = 6;
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(44), 0.95f);
+            tlp.leftMargin = dp(8);
             toggleBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
@@ -702,17 +698,26 @@ public class SettingsActivity extends Activity {
             card.addView(btns);
 
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            clp.rightMargin = (col % 3 < 2) ? 10 : 0;
+            clp.rightMargin = (col % 2 == 0) ? dp(10) : 0;
             row.addView(card, clp);
             col++;
         }
-        while (row != null && col % 3 != 0) {
-            View spacer = new View(this);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, 1, 1f);
-            slp.rightMargin = (col % 3 < 2) ? 10 : 0;
-            row.addView(spacer, slp);
-            col++;
+        if (row != null && col % 2 != 0) {
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
         }
+    }
+
+    private void applyFaceAndClose(SharedPreferences prefs, int id) {
+        prefs.edit().putInt(Prefs.KEY_FACE, id).putBoolean(Prefs.KEY_NIGHT_MODE, previewNightFaces).commit();
+        List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
+        if (!cur.contains(id)) {
+            cur.add(id);
+            Prefs.setEnabledFaces(SettingsActivity.this, cur);
+        }
+        Prefs.markConfigDirty(SettingsActivity.this);
+        ClockLogger.log(SettingsActivity.this, "config", "ok", "Сменён циферблат", Prefs.FACE_NAMES[id]);
+        toast("Установлен: " + Prefs.FACE_NAMES[id]);
+        finish();
     }
 
     private void buildWidgetsSubTab(final SharedPreferences prefs) {
@@ -720,34 +725,40 @@ public class SettingsActivity extends Activity {
         wCard.addView(cardTitle("Виджеты на циферблатах"));
         wCard.addView(sectionSub("Мигание точек"));
         wCard.addView(buildColonModeRow(prefs));
+        wCard.addView(sectionSub("Нажмите на плитку, чтобы включить или выключить"));
 
-        LinearLayout wg1 = new LinearLayout(this);
-        wg1.setOrientation(LinearLayout.HORIZONTAL);
-        wg1.addView(prefCheck(prefs, "Секунды", Prefs.KEY_SHOW_SECONDS, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg1.addView(prefCheck(prefs, "Батарея", Prefs.KEY_W_BATTERY, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg1.addView(prefCheck(prefs, "ОЗУ", Prefs.KEY_W_RAM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wCard.addView(wg1);
-
-        LinearLayout wg2 = new LinearLayout(this);
-        wg2.setOrientation(LinearLayout.HORIZONTAL);
-        wg2.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg2.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg2.addView(prefCheck(prefs, "Свет (Lux)", Prefs.KEY_W_LIGHT, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wCard.addView(wg2);
-
-        LinearLayout wg3 = new LinearLayout(this);
-        wg3.setOrientation(LinearLayout.HORIZONTAL);
-        wg3.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg3.addView(prefCheck(prefs, "Темп. (°C)", Prefs.KEY_W_TEMP, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg3.addView(prefCheck(prefs, "Прогресс дня", Prefs.KEY_W_DAYPROG, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wCard.addView(wg3);
-
-        LinearLayout wg4 = new LinearLayout(this);
-        wg4.setOrientation(LinearLayout.HORIZONTAL);
-        wg4.addView(prefCheck(prefs, "Аптайм", Prefs.KEY_W_UPTIME, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg4.addView(prefCheck(prefs, "Статус Ночи", Prefs.KEY_W_NIGHT, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg4.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
-        wCard.addView(wg4);
+        String[] wLabels = new String[] {
+                "Секунды", "Батарея", "ОЗУ", "Wi-Fi",
+                "Будильник", "Свет (лк)", "Версия / OTA", "Температура (°C)",
+                "Прогресс дня", "Аптайм", "Статус ночи"
+        };
+        String[] wKeys = new String[] {
+                Prefs.KEY_SHOW_SECONDS, Prefs.KEY_W_BATTERY, Prefs.KEY_W_RAM, Prefs.KEY_W_WIFI,
+                Prefs.KEY_W_ALARM, Prefs.KEY_W_LIGHT, Prefs.KEY_W_OTA, Prefs.KEY_W_TEMP,
+                Prefs.KEY_W_DAYPROG, Prefs.KEY_W_UPTIME, Prefs.KEY_W_NIGHT
+        };
+        boolean[] wDefs = new boolean[] {
+                true, true, true, true,
+                true, false, true, false,
+                false, false, true
+        };
+        LinearLayout row = null;
+        for (int i = 0; i < wKeys.length; i++) {
+            if (i % 2 == 0) {
+                row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = dp(8);
+                wCard.addView(row, rlp);
+            }
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+            tlp.rightMargin = (i % 2 == 0) ? dp(8) : 0;
+            row.addView(widgetToggleTile(prefs, wLabels[i], wKeys[i], wDefs[i]), tlp);
+        }
+        if (row != null && wKeys.length % 2 != 0) {
+            row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        }
 
         wCard.addView(sectionSub("Цвет акцента"));
         wCard.addView(buildAccentRow(prefs));
@@ -869,8 +880,8 @@ public class SettingsActivity extends Activity {
                 });
                 row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-                Button ringBtn = pillBtn("Тест", 0xFF243047, 0xFFF8FAFC, 12f);
-                ringBtn.setPadding(14, 8, 14, 8);
+                Button ringBtn = pillBtn("Тест", 0xFF243047, 0xFFF8FAFC, 13.5f);
+                ringBtn.setPadding(dp(16), 0, dp(16), 0);
                 ringBtn.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         Intent ring = new Intent(SettingsActivity.this, AlarmRingActivity.class);
@@ -884,8 +895,8 @@ public class SettingsActivity extends Activity {
                     }
                 });
                 LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                rblp.rightMargin = 10;
+                        LinearLayout.LayoutParams.WRAP_CONTENT, dp(42));
+                rblp.rightMargin = dp(14);
                 row.addView(ringBtn, rblp);
 
                 Switch sw = new Switch(this);
@@ -1004,9 +1015,9 @@ public class SettingsActivity extends Activity {
         daysRow.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < 7; i++) {
             final int d = i + 1;
-            final Button db = pillBtn(dn[i], item.days.contains(d) ? 0xFF2563EB : 0xFF1E293B, 0xFFFFFFFF, 12f);
+            final Button db = pillBtn(dn[i], item.days.contains(d) ? 0xFF2563EB : 0xFF1E293B, 0xFFFFFFFF, 13f);
             dayBtns[i] = db;
-            db.setPadding(6, 8, 6, 8);
+            db.setPadding(dp(4), 0, dp(4), 0);
             db.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (item.days.contains(d)) item.days.remove(Integer.valueOf(d));
@@ -1018,8 +1029,8 @@ public class SettingsActivity extends Activity {
                     db.setBackground(bg);
                 }
             });
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            dlp.rightMargin = (i < 6) ? 4 : 0;
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            dlp.rightMargin = (i < 6) ? dp(4) : 0;
             daysRow.addView(db, dlp);
         }
         body.addView(daysRow);
@@ -1220,14 +1231,15 @@ public class SettingsActivity extends Activity {
         });
         smartCard.addView(autoDarkSw);
 
-        final TextView luxThrLbl = labelTv("Порог темноты: " + prefs.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3) + " lx", 13f, 0xFFCBD5E1);
+        final TextView luxThrLbl = labelTv("Порог темноты: " + prefs.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3) + " лк", 14f, 0xFFE2E8F0);
+        luxThrLbl.setPadding(0, dp(8), 0, dp(2));
         smartCard.addView(luxThrLbl);
-        SeekBar luxSb = new SeekBar(this);
+        final SeekBar luxSb = new SeekBar(this);
         luxSb.setMax(40);
         luxSb.setProgress(Math.max(0, Math.min(40, prefs.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3))));
         luxSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar s, int prog, boolean fromUser) {
-                luxThrLbl.setText("Порог темноты: " + prog + " lx");
+                luxThrLbl.setText("Порог темноты: " + prog + " лк");
             }
             @Override public void onStartTrackingTouch(SeekBar s) { suppressTabSwipe = true; }
             @Override public void onStopTrackingTouch(SeekBar s) {
@@ -1236,7 +1248,12 @@ public class SettingsActivity extends Activity {
                 Prefs.markConfigDirty(SettingsActivity.this);
             }
         });
-        smartCard.addView(luxSb);
+        smartCard.addView(wrapSeekWithSteppers(luxSb, 2, new Runnable() {
+            @Override public void run() {
+                prefs.edit().putInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, luxSb.getProgress()).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        }));
 
         // Night mode schedule
         final Switch nightSchedSw = makeSwitch("Ночной режим по расписанию", prefs.getBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, false));
@@ -1294,10 +1311,10 @@ public class SettingsActivity extends Activity {
         }
         smartCard.addView(wakeModeRow);
 
-        final TextView sensLbl = labelTv("Чувствительность звука: " + prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65) + "%", 13f, 0xFFCBD5E1);
-        sensLbl.setPadding(0, 8, 0, 2);
+        final TextView sensLbl = labelTv("Чувствительность звука: " + prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65) + "%", 14f, 0xFFE2E8F0);
+        sensLbl.setPadding(0, dp(10), 0, dp(2));
         smartCard.addView(sensLbl);
-        SeekBar sensSb = new SeekBar(this);
+        final SeekBar sensSb = new SeekBar(this);
         sensSb.setMax(99);
         sensSb.setProgress(Math.max(0, Math.min(99, prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65) - 1)));
         sensSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -1312,7 +1329,12 @@ public class SettingsActivity extends Activity {
                 Prefs.markConfigDirty(SettingsActivity.this);
             }
         });
-        smartCard.addView(sensSb);
+        smartCard.addView(wrapSeekWithSteppers(sensSb, 5, new Runnable() {
+            @Override public void run() {
+                prefs.edit().putInt(Prefs.KEY_SOUND_WAKE_SENS, sensSb.getProgress() + 1).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        }));
 
         LinearLayout testWakeRow = new LinearLayout(this);
         testWakeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1603,12 +1625,12 @@ public class SettingsActivity extends Activity {
         int cur = prefs.getInt(Prefs.KEY_ACCENT, 1);
         for (int i = 0; i < Prefs.ACCENT_COLORS.length; i++) {
             final int idx = i;
-            Button cb = pillBtn(Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14, 12f);
+            Button cb = pillBtn(Prefs.ACCENT_NAMES[i], Prefs.ACCENT_COLORS[i], 0xFF070B14, 12.5f);
             if (i == cur) {
                 GradientDrawable abg = (GradientDrawable) cb.getBackground();
-                abg.setStroke(3, 0xFFFFFFFF);
+                abg.setStroke(dp(3), 0xFFFFFFFF);
             }
-            cb.setPadding(6, 8, 6, 8);
+            cb.setPadding(dp(4), 0, dp(4), 0);
             cb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     prefs.edit().putInt(Prefs.KEY_ACCENT, idx).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
@@ -1616,8 +1638,8 @@ public class SettingsActivity extends Activity {
                     renderCurrentTab();
                 }
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            lp.rightMargin = (i < Prefs.ACCENT_COLORS.length - 1) ? 6 : 0;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+            lp.rightMargin = (i < Prefs.ACCENT_COLORS.length - 1) ? dp(6) : 0;
             colorRow.addView(cb, lp);
         }
         return colorRow;
@@ -1635,7 +1657,7 @@ public class SettingsActivity extends Activity {
         for (int i = 0; i < modes.length; i++) {
             final String mode = modes[i][0];
             boolean act = mode.equals(cur);
-            Button b = pillBtn(modes[i][1], act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 12f);
+            Button b = pillBtn(modes[i][1], act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 13f);
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     prefs.edit().putString(Prefs.KEY_COLON_MODE, mode).commit();
@@ -1643,7 +1665,7 @@ public class SettingsActivity extends Activity {
                     renderCurrentTab();
                 }
             });
-            row.addView(b, rowBtnLp(i < modes.length - 1 ? 6 : 0));
+            row.addView(b, rowBtnLp(i < modes.length - 1 ? dp(8) : 0, dp(42)));
         }
         return row;
     }
@@ -2125,17 +2147,17 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF131926);
-        bg.setCornerRadius(16f);
-        bg.setStroke(1, 0xFF232E44);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), 0xFF232E44);
         l.setBackground(bg);
-        l.setPadding(18, 14, 18, 14);
+        l.setPadding(dp(14), dp(12), dp(14), dp(12));
         return l;
     }
 
     private LinearLayout.LayoutParams cardLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = 10;
+        lp.topMargin = dp(10);
         return lp;
     }
 
@@ -2144,15 +2166,15 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF131926);
-        bg.setCornerRadius(14f);
-        bg.setStroke(1, 0xFF232E44);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), 0xFF232E44);
         l.setBackground(bg);
-        l.setPadding(14, 10, 14, 10);
-        TextView lblTv = labelTv(lbl, 10.5f, 0xFF64748B);
+        l.setPadding(dp(12), dp(8), dp(12), dp(8));
+        TextView lblTv = labelTv(lbl, 11f, 0xFF64748B);
         lblTv.setSingleLine(true);
         lblTv.setEllipsize(TextUtils.TruncateAt.END);
         l.addView(lblTv);
-        TextView v = labelTv(val, 15.5f, valColor);
+        TextView v = labelTv(val, 16f, valColor);
         v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         v.setSingleLine(true);
         v.setEllipsize(TextUtils.TruncateAt.END);
@@ -2167,27 +2189,153 @@ public class SettingsActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams rowBtnLp(int rightMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        return rowBtnLp(rightMargin, dp(42));
+    }
+
+    private LinearLayout.LayoutParams rowBtnLp(int rightMargin, int heightPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, heightPx, 1f);
         lp.rightMargin = rightMargin;
         return lp;
+    }
+
+    private void commitBrightnessFromSeek(SharedPreferences prefs, int prog, Switch nightSw) {
+        float nb = (prog + 4) / 100f;
+        SharedPreferences.Editor ed = prefs.edit().putFloat(Prefs.KEY_BRIGHTNESS, nb);
+        boolean exitNight = nb >= 0.22f && nightSw.isChecked();
+        if (exitNight) ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
+        ed.commit();
+        Prefs.markConfigDirty(SettingsActivity.this);
+        if (exitNight) {
+            updatingNightSwitch = true;
+            nightSw.setChecked(false);
+            updatingNightSwitch = false;
+        }
+        applyWindowBrightness();
+    }
+
+    private LinearLayout wrapSwitchRow(String title, String subtitle, final Switch sw) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(50));
+        row.setPadding(dp(12), dp(8), dp(10), dp(8));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF192234);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), 0xFF26334D);
+        row.setBackground(bg);
+
+        LinearLayout txt = new LinearLayout(this);
+        txt.setOrientation(LinearLayout.VERTICAL);
+        TextView t = labelTv(title, 14.5f, 0xFFF8FAFC);
+        t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        txt.addView(t);
+        if (subtitle != null && subtitle.length() > 0) {
+            txt.addView(labelTv(subtitle, 12f, 0xFF94A3B8));
+        }
+        row.addView(txt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.leftMargin = dp(10);
+        row.addView(sw, slp);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sw.toggle(); }
+        });
+        LinearLayout.LayoutParams outer = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        outer.topMargin = dp(6);
+        row.setLayoutParams(outer);
+        return row;
+    }
+
+    private LinearLayout wrapSeekWithSteppers(final SeekBar sb, final int step, final Runnable onCommit) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(2), 0, dp(6));
+
+        Button minus = pillBtn("−", 0xFF1E293B, 0xFFF8FAFC, 20f);
+        minus.setPadding(0, 0, 0, 0);
+        minus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sb.setProgress(Math.max(0, sb.getProgress() - step));
+                if (onCommit != null) onCommit.run();
+            }
+        });
+        r.addView(minus, new LinearLayout.LayoutParams(dp(44), dp(42)));
+
+        LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        sblp.leftMargin = dp(8);
+        sblp.rightMargin = dp(8);
+        r.addView(sb, sblp);
+
+        Button plus = pillBtn("+", 0xFF1E293B, 0xFFF8FAFC, 20f);
+        plus.setPadding(0, 0, 0, 0);
+        plus.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sb.setProgress(Math.min(sb.getMax(), sb.getProgress() + step));
+                if (onCommit != null) onCommit.run();
+            }
+        });
+        r.addView(plus, new LinearLayout.LayoutParams(dp(44), dp(42)));
+        return r;
+    }
+
+    private View widgetToggleTile(final SharedPreferences prefs, String label, final String key, boolean defVal) {
+        final boolean on = prefs.getBoolean(key, defVal);
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.HORIZONTAL);
+        tile.setGravity(Gravity.CENTER_VERTICAL);
+        tile.setPadding(dp(14), 0, dp(14), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(on ? 0xFF162A3E : 0xFF111723);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(on ? 2 : 1), on ? 0xFF34D399 : 0xFF243047);
+        tile.setBackground(bg);
+
+        View dot = new View(this);
+        GradientDrawable dbg = new GradientDrawable();
+        dbg.setShape(GradientDrawable.OVAL);
+        dbg.setColor(on ? 0xFF34D399 : 0xFF475569);
+        dot.setBackground(dbg);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dlp.rightMargin = dp(10);
+        tile.addView(dot, dlp);
+
+        TextView tv = labelTv(label, 14f, on ? 0xFFF8FAFC : 0xFF94A3B8);
+        tv.setTypeface(Typeface.create("sans-serif", on ? Typeface.BOLD : Typeface.NORMAL));
+        tile.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView st = labelTv(on ? "ВКЛ" : "ВЫКЛ", 11.5f, on ? 0xFF34D399 : 0xFF64748B);
+        st.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        tile.addView(st);
+
+        tile.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                prefs.edit().putBoolean(key, !on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+                renderCurrentTab();
+            }
+        });
+        return tile;
     }
 
     private TextView cardTitle(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(16f);
+        tv.setTextSize(16.5f);
         tv.setTextColor(0xFFF8FAFC);
         tv.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        tv.setPadding(0, 0, 0, 6);
+        tv.setPadding(0, 0, 0, dp(6));
         return tv;
     }
 
     private TextView sectionSub(String text) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(12f);
+        tv.setTextSize(12.5f);
         tv.setTextColor(0xFF60A5FA);
-        tv.setPadding(0, 10, 0, 6);
+        tv.setPadding(0, dp(10), 0, dp(6));
         return tv;
     }
 
@@ -2205,15 +2353,17 @@ public class SettingsActivity extends Activity {
         sw.setTextSize(14.5f);
         sw.setTextColor(Color.WHITE);
         sw.setChecked(checked);
-        sw.setPadding(0, 6, 0, 6);
+        sw.setMinimumHeight(dp(46));
+        sw.setPadding(dp(4), dp(8), dp(4), dp(8));
         return sw;
     }
 
     private CheckBox prefCheck(final SharedPreferences prefs, String text, final String key, boolean defVal) {
         CheckBox cb = new CheckBox(this);
         cb.setText(text);
-        cb.setTextSize(13.5f);
+        cb.setTextSize(14f);
         cb.setTextColor(0xFFE2E8F0);
+        cb.setMinimumHeight(dp(44));
         cb.setChecked(prefs.getBoolean(key, defVal));
         cb.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override public void onCheckedChanged(CompoundButton b, boolean on) {
@@ -2229,16 +2379,17 @@ public class SettingsActivity extends Activity {
         b.setText(text);
         b.setTextSize(sp);
         b.setTextColor(fg);
+        b.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         b.setAllCaps(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
+        b.setMinHeight(dp(40));
+        b.setMinimumHeight(dp(40));
         GradientDrawable d = new GradientDrawable();
         d.setColor(bg);
         d.setCornerRadius(999f);
         b.setBackground(d);
-        b.setPadding(16, 8, 16, 8);
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
         return b;
     }
 }

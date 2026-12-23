@@ -26,6 +26,7 @@ import org.json.JSONObject;
 import java.util.List;
 
 public class MainActivity extends Activity implements SensorEventListener {
+    public static final String EXTRA_WAKE_NOW = "wake_now";
     private static volatile boolean sForeground = false;
     public static boolean isInForeground() { return sForeground; }
 
@@ -195,26 +196,31 @@ public class MainActivity extends Activity implements SensorEventListener {
         } else if ("screen_on".equals(type)) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
+                    tempWakeUntilMs = System.currentTimeMillis() + 60_000L;
                     Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
                     Prefs.markConfigDirty(MainActivity.this);
+                    applyWakeWindowFlags();
                     PowerHelper.hardwareWakeAndUnlock(MainActivity.this);
                     clockView.triggerWakeRipple();
-                    evaluateModesAndBrightness(false);
+                    evaluateModesAndBrightness(true);
                     showBanner("Экран включён");
                     ClockLogger.log(MainActivity.this, "web", "screen", "ok", "Экран включён", "Команда с сайта");
                 }
             });
         } else if ("lock".equals(type)) {
             ClockLogger.log(this, "web", "screen", "info", "Блокировка экрана", "Команда с сайта");
+            clearTurnScreenOnFlag();
             PowerHelper.hardwareLockScreen(this);
         } else if ("unlock".equals(type)) {
             runOnUiThread(new Runnable() {
                 @Override public void run() {
+                    tempWakeUntilMs = System.currentTimeMillis() + 60_000L;
                     Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
                     Prefs.markConfigDirty(MainActivity.this);
+                    applyWakeWindowFlags();
                     PowerHelper.hardwareWakeAndUnlock(MainActivity.this);
                     clockView.triggerWakeRipple();
-                    evaluateModesAndBrightness(false);
+                    evaluateModesAndBrightness(true);
                     showBanner("Разблокировано");
                     ClockLogger.log(MainActivity.this, "web", "screen", "ok", "Экран разблокирован", "Команда с сайта");
                 }
@@ -326,10 +332,51 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         evaluateModesAndBrightness(true);
         hideSystemUI();
+        handleWakeIntent(getIntent());
 
         handler.postDelayed(menuHintFadeTick, 4500L);
         handler.postDelayed(startupOtaCheck, 20000L);
         ClockLogger.log(this, "boot", "ok", "Часы запущены", "S660 Clock v" + OtaUpdater.getLocalVersionName(this));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWakeIntent(intent);
+    }
+
+    private void handleWakeIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(EXTRA_WAKE_NOW, false)) {
+            intent.removeExtra(EXTRA_WAKE_NOW);
+            tempWakeUntilMs = System.currentTimeMillis() + 60_000L;
+            Prefs.get(this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
+            applyWakeWindowFlags();
+            if (clockView != null) {
+                clockView.triggerWakeRipple();
+                evaluateModesAndBrightness(true);
+            }
+        }
+    }
+
+    private final Runnable clearWakeFlagTask = new Runnable() {
+        @Override public void run() { clearTurnScreenOnFlag(); }
+    };
+
+    private void applyWakeWindowFlags() {
+        getWindow().addFlags(
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON |
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED |
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD |
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+        );
+        PowerHelper.dismissKeyguardLegacy(this);
+        handler.removeCallbacks(clearWakeFlagTask);
+        handler.postDelayed(clearWakeFlagTask, 2000L);
+    }
+
+    private void clearTurnScreenOnFlag() {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
     }
 
     private void evaluateModesAndBrightness(boolean immediate) {
