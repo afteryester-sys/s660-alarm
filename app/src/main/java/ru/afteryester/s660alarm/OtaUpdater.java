@@ -251,7 +251,7 @@ public class OtaUpdater {
     }
 
     private static void saveStatus(Context c, String msg) {
-        String ts = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+        String ts = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(TimeSync.nowMs(c)));
         Prefs.get(c).edit()
                 .putString(Prefs.KEY_OTA_LAST_CHECK, ts)
                 .putString(Prefs.KEY_OTA_LAST_STATUS, msg)

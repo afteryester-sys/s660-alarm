@@ -337,7 +337,7 @@ public class Prefs {
     }
 
     public static void syncLegacyAlarmFromList(Context c, List<AlarmItem> list) {
-        AlarmItem next = AlarmHelper.findNextAlarm(list, System.currentTimeMillis());
+        AlarmItem next = AlarmHelper.findNextAlarm(list, TimeSync.nowMs(c));
         SharedPreferences.Editor ed = get(c).edit();
         if (next != null) {
             ed.putBoolean(KEY_ALARM_ENABLED, true);

@@ -448,13 +448,20 @@ public class SiteSync {
                 req.put("logs", pendingLogs);
             }
 
+            long t0Wall = System.currentTimeMillis();
+            long t0Mono = SystemClock.elapsedRealtime();
             String resp = postJson(c, base + "/api/clock/device/heartbeat", req.toString(), token);
+            long t1Mono = SystemClock.elapsedRealtime();
             JSONObject j = new JSONObject(resp);
             if (!j.optBoolean("paired", true)) {
                 currentlyOnline = false;
                 p.edit().remove(Prefs.KEY_SITE_TOKEN).putString(Prefs.KEY_SITE_STATUS, "Отвязано").commit();
                 ClockLogger.log(c, "sync", "warn", "Устройство отвязано сайтом", "Требуется повторная привязка по коду");
                 return;
+            }
+
+            if (j.has("serverNow")) {
+                TimeSync.applyServerSample(c, j.optLong("serverNow", 0L), t0Wall, t0Mono, t1Mono);
             }
 
             if (pendingLogs.length() > 0) {

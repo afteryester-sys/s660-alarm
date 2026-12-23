@@ -35,6 +35,7 @@ public class PowerHelper {
         int e = parseTimeToMinutes(endHhMm, 7 * 60);
         if (s == e) return false;
         Calendar cal = Calendar.getInstance();
+        cal.setTimeInMillis(TimeSync.nowMs());
         int cur = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
         if (s < e) {
             return cur >= s && cur < e;
@@ -43,6 +44,7 @@ public class PowerHelper {
     }
 
     public static boolean isNightScheduledNow(Context c) {
+        TimeSync.ensureLoaded(c);
         SharedPreferences p = Prefs.get(c);
         if (!p.getBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, false)) return false;
         return isNowInWindow(
@@ -52,6 +54,7 @@ public class PowerHelper {
     }
 
     public static boolean isScreenOffScheduledNow(Context c) {
+        TimeSync.ensureLoaded(c);
         SharedPreferences p = Prefs.get(c);
         if (!p.getBoolean(Prefs.KEY_SCREEN_OFF_SCHEDULE_ENABLED, false)) return false;
         return isNowInWindow(

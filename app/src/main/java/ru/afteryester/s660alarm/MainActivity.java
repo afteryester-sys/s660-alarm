@@ -320,6 +320,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         );
 
+        TimeSync.ensureLoaded(this);
         OtaUpdater.sanitizeStaleStatus(this);
 
         // Hold high-perf Wi-Fi lock so MT6582 doesn't silently drop connections overnight

@@ -172,7 +172,7 @@ public class AlarmRingActivity extends Activity {
         contentBox.setPadding(48, 28, 48, 28);
 
         timeTv = new TextView(this);
-        timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
+        timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(TimeSync.nowMs(this))));
         timeTv.setTextSize(104f);
         timeTv.setTextColor(Color.WHITE);
         timeTv.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
@@ -339,7 +339,7 @@ public class AlarmRingActivity extends Activity {
 
         setIntent(intent);
         parseIntent(intent);
-        String nowStr = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+        String nowStr = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(TimeSync.nowMs(this)));
 
         if (wasRinging) {
             // Stack missed/previous alarm instead of silently losing it

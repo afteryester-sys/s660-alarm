@@ -40,11 +40,13 @@ public class AlarmHelper {
         List<AlarmItem> list = Prefs.getAlarms(c);
         Prefs.syncLegacyAlarmFromList(c, list);
 
-        long now = System.currentTimeMillis();
+        TimeSync.ensureLoaded(c);
+        long now = TimeSync.nowMs();
         AlarmItem next = findNextAlarm(list, now);
         if (next == null) return;
 
-        long when = next.computeNextTriggerMillis(now);
+        long whenWorld = next.computeNextTriggerMillis(now);
+        long whenRtc = Math.max(System.currentTimeMillis() + 500L, TimeSync.worldToSystemRtcMs(whenWorld));
         Intent i = new Intent(c, AlarmReceiver.class);
         i.putExtra("alarm_id", next.id);
         i.putExtra("alarm_label", next.label);
@@ -55,7 +57,7 @@ public class AlarmHelper {
         i.putExtra("is_snooze", false);
 
         PendingIntent pi = PendingIntent.getBroadcast(c, REQ_ALARM, i, PendingIntent.FLAG_UPDATE_CURRENT);
-        am.setExact(AlarmManager.RTC_WAKEUP, when, pi);
+        am.setExact(AlarmManager.RTC_WAKEUP, whenRtc, pi);
     }
 
     public static void scheduleSnooze(Context c, String label, String ringtoneId, boolean sunrise, boolean vibrate, int snoozeMin) {
@@ -83,7 +85,7 @@ public class AlarmHelper {
     }
 
     public static String getCountdownText(Context c) {
-        long now = System.currentTimeMillis();
+        long now = TimeSync.nowMs(c);
         AlarmItem next = findNextAlarm(Prefs.getAlarms(c), now);
         if (next == null) return "Выкл";
         long diff = next.computeNextTriggerMillis(now) - now;

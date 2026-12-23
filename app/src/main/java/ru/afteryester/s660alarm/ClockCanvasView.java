@@ -40,7 +40,7 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.7.0";
+    public String otaBadge = "v1.7.1";
 
     // Connection & mode state pushed from MainActivity
     public boolean effectiveNightTarget = false;
@@ -273,7 +273,7 @@ public class ClockCanvasView extends View {
     float computeColonAlpha(SharedPreferences prefs) {
         String mode = prefs.getString(Prefs.KEY_COLON_MODE, "gentle");
         if ("solid".equals(mode)) return 1.0f;
-        long nowMs = System.currentTimeMillis();
+        long nowMs = TimeSync.nowMs();
         if ("classic".equals(mode)) {
             return ((nowMs / 1000L) % 2L == 0L) ? 1.0f : 0.08f;
         }
@@ -282,7 +282,7 @@ public class ClockCanvasView extends View {
     }
 
     private void updateClockStrings(long nowUp) {
-        cal.setTimeInMillis(System.currentTimeMillis());
+        cal.setTimeInMillis(TimeSync.nowMs());
         int sc = cal.get(Calendar.SECOND);
         int dy = cal.get(Calendar.DAY_OF_YEAR);
         if (sc != cachedSec) {
@@ -418,7 +418,7 @@ public class ClockCanvasView extends View {
 
     /** Synodic lunar phase 0..1 (0 = new moon, 0.5 = full moon). Reference: 2000-01-06 18:14 UTC. */
     float moonPhaseFrac() {
-        double days = (System.currentTimeMillis() - 947182440000.0) / 86400000.0;
+        double days = (TimeSync.nowMs() - 947182440000.0) / 86400000.0;
         double phase = (days / 29.53058867) % 1.0;
         if (phase < 0.0) phase += 1.0;
         return (float) phase;
@@ -724,7 +724,7 @@ public class ClockCanvasView extends View {
         pTextBold.setColor(bCol(0xFFF5F5F7, 0xFF991B1B, nb));
         drawSmoothDigit(c, mStr, prevMStr, w * 0.725f, cy + h * 0.19f, pTextBold, minChangeUp, nowUp, h * 0.06f);
 
-        double divPhase = (System.currentTimeMillis() % 3200L) / 3200.0;
+        double divPhase = (TimeSync.nowMs() % 3200L) / 3200.0;
         float pulse = 0.25f + 0.55f * (float) (0.5 + 0.5 * Math.cos(divPhase * Math.PI * 2.0));
         pFill.setColor(aCol(bCol(accent, 0xFF991B1B, nb), Math.round(pulse * (nb > 0.5f ? 85f : 120f))));
         c.drawRect(w * 0.5f - 1.5f, h * 0.24f, w * 0.5f + 1.5f, h * 0.76f, pFill);
