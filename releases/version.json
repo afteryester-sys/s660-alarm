@@ -1,7 +1,7 @@
 {
-  "versionCode": 13,
-  "versionName": "1.4.1",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.4.1/s660-alarm.apk",
-  "sha256": "ee7bb9343bab61121db53921c9269ae71d7d27a509bddd57b034badc3c854742",
-  "notes": "Переработано меню под нажатие пальцем (крупные кнопки 44-52dp, 2 колонки циферблатов, плитки виджетов, кнопки +/- у ползунков), исправлены блокировка и разблокировка экрана (WakeLock + Keyguard без гонки keyevent 26), устранён цикл запросов root KingoRoot, полная русификация подписей (лк вместо lx)."
+  "versionCode": 14,
+  "versionName": "1.4.2",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.4.2/s660-alarm.apk",
+  "sha256": "57f90a5df7ca4dc8265d9664d7b4b9eafd0976f38a3d44502bdeb78e08d4c13c",
+  "notes": "Исправлен поток выполнения блокировки экрана (runOnUiThread), сохранение тихого root в KingoRoot при OTA, актуальный бейдж версии в превью циферблатов."
 }

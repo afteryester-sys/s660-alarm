@@ -38,7 +38,7 @@ public class ClockCanvasView extends View {
     public String wifiLabel = "Выкл";
     public int wifiPct = 0;
     public float lightLux = -1f;
-    public String otaBadge = "v1.3.0";
+    public String otaBadge = "v1.4.2";
 
     // Connection & mode state pushed from MainActivity
     public boolean effectiveNightTarget = false;

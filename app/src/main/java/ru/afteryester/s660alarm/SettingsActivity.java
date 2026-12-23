@@ -650,6 +650,7 @@ public class SettingsActivity extends Activity {
             thumb.isStoreThumb = true;
             thumb.forcedFaceId = id;
             thumb.forcedNightPreview = previewNightFaces;
+            thumb.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
             thumb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     applyFaceAndClose(prefs, id);

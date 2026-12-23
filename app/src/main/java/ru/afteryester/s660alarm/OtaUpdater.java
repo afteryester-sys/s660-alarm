@@ -430,7 +430,7 @@ public class OtaUpdater {
             os.writeBytes("echo \"$RES\" > /data/local/tmp/s660_ota_res.log\n");
             os.writeBytes("echo \"$RES\"\n");
             os.writeBytes("rm -f /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("case \"$RES\" in *Success*) (sleep 1; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) & ;; esac\n");
+            os.writeBytes("case \"$RES\" in *Success*) (sleep 2; CFG=/data/data/kingoroot.supersu/files/supersu.cfg; if [ -f \"$CFG\" ] && ! grep -q ru.afteryester.s660alarm \"$CFG\"; then printf '\\n[ru.afteryester.s660alarm]\\nuid=116\\naccess=1\\nnotify=0\\n' >> \"$CFG\"; chmod 600 \"$CFG\"; fi; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) & ;; esac\n");
             os.writeBytes("exit\n");
             os.flush();
             os.close();

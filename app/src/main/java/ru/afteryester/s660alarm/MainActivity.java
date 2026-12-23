@@ -209,7 +209,11 @@ public class MainActivity extends Activity implements SensorEventListener {
             });
         } else if ("lock".equals(type)) {
             ClockLogger.log(this, "web", "screen", "info", "Блокировка экрана", "Команда с сайта");
-            clearTurnScreenOnFlag();
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    clearTurnScreenOnFlag();
+                }
+            });
             PowerHelper.hardwareLockScreen(this);
         } else if ("unlock".equals(type)) {
             runOnUiThread(new Runnable() {
