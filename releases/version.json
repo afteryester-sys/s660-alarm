@@ -1,7 +1,7 @@
 {
-  "versionCode": 9,
-  "versionName": "1.3.0",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.3.0/s660-alarm.apk",
-  "sha256": "3c2bd90c83a3acb1830c1c7652a66c60dbce746b8e17fc95875d69515ef92b4f",
-  "notes": "Ночные варианты всех 12 циферблатов с плавным переходом, плавные анимации смены стилей/минут/секунд, 4 новых виджета, автояркость и ночь в темноте/по расписанию, сон/блокировка/пробуждение по звуку, подвкладка будильников в циферблатах, иконка потери связи, самовосстановление Wi-Fi и журнал событий (Логи)."
+  "versionCode": 10,
+  "versionName": "1.3.1",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.3.1/s660-alarm.apk",
+  "sha256": "469a05f8d7f238d11a30b80826e7e822ae1189bd23bb4df4eb7cc666f5e18bbf",
+  "notes": "Надёжный OTA: cache-bust для version.json, таймаут-киллеры curl и su/pm install, безопасный перезапуск после установки, подробное логирование OTA во вкладку Логи и резервное зеркало APK/манифеста на VPS (afteryester.ru/s660-alarm/)."
 }

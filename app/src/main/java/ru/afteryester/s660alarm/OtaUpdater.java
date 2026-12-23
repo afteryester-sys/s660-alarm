@@ -121,12 +121,24 @@ public class OtaUpdater {
             cmd.add(current);
 
             Process p = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
-            InputStream errStream = p.getErrorStream();
-            ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-            byte[] eb = new byte[1024];
-            int en;
-            while ((en = errStream.read(eb)) != -1) errBuf.write(eb, 0, en);
-            int rc = p.waitFor();
+            final InputStream errStream = p.getErrorStream();
+            final ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+            Thread errReader = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        byte[] eb = new byte[1024];
+                        int en;
+                        while ((en = errStream.read(eb)) != -1) errBuf.write(eb, 0, en);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            errReader.start();
+            int rc;
+            try {
+                rc = waitForWithTimeout(p, 95_000L);
+            } finally {
+                try { errReader.join(500L); } catch (InterruptedException ignored) {}
+            }
             if (rc != 0) {
                 hdrFile.delete();
                 throw new Exception("curl(" + rc + "): " + new String(errBuf.toByteArray(), "UTF-8").trim());
@@ -246,6 +258,36 @@ public class OtaUpdater {
                 .commit();
     }
 
+    private static int waitForWithTimeout(final Process p, final long timeoutMs) throws Exception {
+        final boolean[] killed = new boolean[] { false };
+        Thread watchdog = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Thread.sleep(timeoutMs);
+                    killed[0] = true;
+                    p.destroy();
+                } catch (InterruptedException ignored) {}
+            }
+        });
+        watchdog.start();
+        try {
+            int rc = p.waitFor();
+            watchdog.interrupt();
+            if (killed[0]) throw new Exception("timeout (" + (timeoutMs / 1000L) + "s)");
+            return rc;
+        } catch (InterruptedException e) {
+            watchdog.interrupt();
+            try { p.destroy(); } catch (Throwable ignored) {}
+            throw e;
+        }
+    }
+
+    private static String appendCacheBust(String url) {
+        if (url == null) return "";
+        String sep = url.contains("?") ? "&" : "?";
+        return url + sep + "cb=" + (System.currentTimeMillis() / 1000L);
+    }
+
     public static UpdateInfo checkForUpdate(Context c, Callback cb) {
         SharedPreferences p = Prefs.get(c);
         String ghUrl = p.getString(Prefs.KEY_OTA_GITHUB_URL, Prefs.DEFAULT_GITHUB_MANIFEST);
@@ -265,7 +307,7 @@ public class OtaUpdater {
             if (url == null || url.trim().length() == 0) continue;
             if (cb != null) cb.onStatus("Проверяю " + name + "...");
             try {
-                fetchToFile(c, url, tmpJson);
+                fetchToFile(c, appendCacheBust(url), tmpJson);
                 String body = readFileUtf8(tmpJson);
                 JSONObject j = new JSONObject(body);
                 int vc = j.getInt("versionCode");
@@ -276,11 +318,13 @@ public class OtaUpdater {
                 if (vc > localCode) {
                     UpdateInfo info = new UpdateInfo(vc, vn, apkUrl, sha, notes, name);
                     saveStatus(c, "Доступно v" + vn + " (" + name + ")");
+                    ClockLogger.log(c, "ota", "info", "Найдено обновление v" + vn, "Источник: " + name + " (build " + vc + ")");
                     if (cb != null) cb.onUpdateAvailable(info);
                     return info;
                 } else {
                     String okMsg = "Актуально v" + getLocalVersionName(c) + " (" + name + ")";
                     saveStatus(c, okMsg);
+                    ClockLogger.log(c, "ota", "ok", "Обновлений нет", okMsg);
                     if (cb != null) cb.onDone(false, okMsg);
                     return null;
                 }
@@ -290,6 +334,7 @@ public class OtaUpdater {
         }
         String errMsg = "Ошибка: " + lastErr;
         saveStatus(c, errMsg);
+        ClockLogger.log(c, "ota", "error", "Ошибка проверки OTA", lastErr);
         if (cb != null) cb.onDone(false, errMsg);
         return null;
     }
@@ -326,7 +371,18 @@ public class OtaUpdater {
 
         try {
             if (cb != null) cb.onStatus("Скачиваю v" + info.versionName + " (" + info.source + ")...");
-            fetchToFile(c, info.apkUrl, outFile);
+            try {
+                fetchToFile(c, info.apkUrl, outFile);
+            } catch (Exception primaryErr) {
+                String fallbackUrl = "https://afteryester.ru/s660-alarm/s660-alarm.apk";
+                if (!fallbackUrl.equals(info.apkUrl)) {
+                    ClockLogger.log(c, "ota", "warn", "GitHub недоступен, пробую VPS РФ", primaryErr.getMessage());
+                    if (cb != null) cb.onStatus("Скачиваю с резервного VPS РФ...");
+                    fetchToFile(c, appendCacheBust(fallbackUrl), outFile);
+                } else {
+                    throw primaryErr;
+                }
+            }
 
             long total = outFile.length();
             if (total < 10_000) throw new Exception("Файл слишком маленький (" + total + "B)");
@@ -341,11 +397,14 @@ public class OtaUpdater {
 
             if (cb != null) cb.onStatus("Устанавливаю v" + info.versionName + "...");
             saveStatus(c, "Обновление до v" + info.versionName + "...");
+            ClockLogger.log(c, "ota", "info", "Установка v" + info.versionName, "SHA-256 проверен (" + total + " B)");
             boolean installed = installViaRoot(outFile.getAbsolutePath());
             if (installed) {
                 saveStatus(c, "Установлено v" + info.versionName);
+                ClockLogger.log(c, "ota", "ok", "Установлено v" + info.versionName, "Тихое root-обновление");
                 if (cb != null) cb.onDone(true, "Установлено v" + info.versionName);
             } else {
+                ClockLogger.log(c, "ota", "warn", "Открыт ручной установщик", "Root install не вернул Success");
                 Intent intent = new Intent(Intent.ACTION_VIEW);
                 intent.setDataAndType(Uri.fromFile(outFile), "application/vnd.android.package-archive");
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -355,6 +414,7 @@ public class OtaUpdater {
         } catch (Exception e) {
             String err = "Ошибка обновления: " + e.getMessage();
             saveStatus(c, err);
+            ClockLogger.log(c, "ota", "error", "Сбой обновления v" + info.versionName, e.getMessage());
             if (cb != null) cb.onDone(false, err);
         }
     }
@@ -367,18 +427,27 @@ public class OtaUpdater {
             os.writeBytes("cp " + apkPath + " /data/local/tmp/s660_alarm_update.apk\n");
             os.writeBytes("chmod 644 /data/local/tmp/s660_alarm_update.apk\n");
             os.writeBytes("RES=$(pm install -r /data/local/tmp/s660_alarm_update.apk 2>&1)\n");
+            os.writeBytes("echo \"$RES\" > /data/local/tmp/s660_ota_res.log\n");
             os.writeBytes("echo \"$RES\"\n");
             os.writeBytes("rm -f /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("case \"$RES\" in *Success*) am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1 ;; esac\n");
+            os.writeBytes("case \"$RES\" in *Success*) (sleep 1; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) & ;; esac\n");
             os.writeBytes("exit\n");
             os.flush();
             os.close();
-            InputStream is = p.getInputStream();
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            byte[] buf = new byte[512];
-            int n;
-            while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
-            int rc = p.waitFor();
+            final InputStream is = p.getInputStream();
+            final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            Thread reader = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        byte[] buf = new byte[512];
+                        int n;
+                        while ((n = is.read(buf)) != -1) bos.write(buf, 0, n);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            reader.start();
+            int rc = waitForWithTimeout(p, 45_000L);
+            try { reader.join(500L); } catch (InterruptedException ignored) {}
             String out = new String(bos.toByteArray(), "UTF-8");
             return rc == 0 && out.contains("Success");
         } catch (Exception e) {

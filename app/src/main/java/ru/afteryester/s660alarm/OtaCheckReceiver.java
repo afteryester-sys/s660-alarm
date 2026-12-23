@@ -23,6 +23,7 @@ public class OtaCheckReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 try {
+                    ClockLogger.log(appCtx, "ota", "info", "Автопроверка обновлений", autoInstall ? "Режим: автоустановка" : "Режим: только поиск");
                     OtaUpdater.checkAndMaybeInstall(appCtx, autoInstall, null);
                 } finally {
                     if (wl != null && wl.isHeld()) {
