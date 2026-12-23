@@ -35,15 +35,23 @@ public class AlarmsDrawerView extends FrameLayout {
 
     private final View scrim;
     private final LinearLayout panel;
+    private final GradientDrawable panelBg;
+    private final TextView titleTv;
     private final TextView subtitleTv;
+    private final View divider;
+    private final Button closeBtn;
+    private final Button addBtn;
+    private final Button fullBtn;
     private final LinearLayout listHost;
     private final ScrollView scrollView;
     private final Listener listener;
 
+    private boolean nightMode = false;
+    private int themeAccent = 0xFFFF9F0A;
     private int drawerWidthPx = 360;
     private boolean open = false;
     private boolean animating = false;
-    private float dragOffsetX = 0f;
+    private boolean refreshedForDrag = false;
     private boolean dismissDragging = false;
     private float dismissDownX = 0f;
     private float dismissDownY = 0f;
@@ -66,10 +74,31 @@ public class AlarmsDrawerView extends FrameLayout {
         });
         addView(scrim, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
-        // Right-edge frosted glass drawer panel
-        panel = new LinearLayout(context);
+        // Right-edge frosted glass drawer panel (intercepts right-swipe anywhere inside drawer)
+        panel = new LinearLayout(context) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+                int act = ev.getAction();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    dismissDownX = ev.getRawX();
+                    dismissDownY = ev.getRawY();
+                    dismissDragging = false;
+                } else if (act == MotionEvent.ACTION_MOVE && open) {
+                    float dx = ev.getRawX() - dismissDownX;
+                    float dy = Math.abs(ev.getRawY() - dismissDownY);
+                    if (dx > 22f && dx > dy * 1.4f) {
+                        dismissDragging = true;
+                        return true;
+                    }
+                }
+                return super.onInterceptTouchEvent(ev);
+            }
+
+            @Override public boolean onTouchEvent(MotionEvent ev) {
+                return handlePanelTouch(ev);
+            }
+        };
         panel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable panelBg = new GradientDrawable();
+        panelBg = new GradientDrawable();
         panelBg.setColor(0xF50B101B);
         float r = dp(20);
         panelBg.setCornerRadii(new float[] { r, r, 0f, 0f, 0f, 0f, r, r });
@@ -79,13 +108,6 @@ public class AlarmsDrawerView extends FrameLayout {
         panel.setClickable(true);
         panel.setTranslationX(drawerWidthPx);
 
-        // Allow swiping right on panel header/edges to dismiss smoothly
-        panel.setOnTouchListener(new OnTouchListener() {
-            @Override public boolean onTouch(View v, MotionEvent ev) {
-                return handlePanelTouch(ev);
-            }
-        });
-
         // Header
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -94,7 +116,7 @@ public class AlarmsDrawerView extends FrameLayout {
 
         LinearLayout titleWrap = new LinearLayout(context);
         titleWrap.setOrientation(LinearLayout.VERTICAL);
-        TextView titleTv = makeText("Будильники", 20f, 0xFFF8FAFC, true);
+        titleTv = makeText("Будильники", 20f, 0xFFF8FAFC, true);
         titleWrap.addView(titleTv);
 
         subtitleTv = makeText("Все выключены", 12.5f, 0xFF93C5FD, false);
@@ -104,7 +126,7 @@ public class AlarmsDrawerView extends FrameLayout {
         titleWrap.addView(subtitleTv, subLp);
         header.addView(titleWrap, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button closeBtn = makePillButton("×", 0xFF1C2436, 0xFFE2E8F0, 20f);
+        closeBtn = makePillButton("×", 0xFF1C2436, 0xFFE2E8F0, 20f);
         LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(42), dp(42));
         closeBtn.setPadding(0, 0, 0, dp(2));
         closeBtn.setOnClickListener(new OnClickListener() {
@@ -114,12 +136,12 @@ public class AlarmsDrawerView extends FrameLayout {
         panel.addView(header);
 
         // Thin divider
-        View div = new View(context);
-        div.setBackgroundColor(0x22FFFFFF);
+        divider = new View(context);
+        divider.setBackgroundColor(0x22FFFFFF);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 1);
         divLp.bottomMargin = dp(10);
-        panel.addView(div, divLp);
+        panel.addView(divider, divLp);
 
         // Scrollable alarms list
         scrollView = new ScrollView(context);
@@ -138,8 +160,8 @@ public class AlarmsDrawerView extends FrameLayout {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         footLp.topMargin = dp(10);
 
-        int accent = Prefs.getAccentColor(context);
-        Button addBtn = makePillButton("+ Добавить", accent, contrastText(accent), 14f);
+        themeAccent = Prefs.getAccentColor(context);
+        addBtn = makePillButton("+ Добавить", themeAccent, contrastText(themeAccent), 14f);
         addBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) { showAddAlarmPicker(); }
         });
@@ -147,7 +169,7 @@ public class AlarmsDrawerView extends FrameLayout {
         addLp.rightMargin = dp(8);
         footer.addView(addBtn, addLp);
 
-        Button fullBtn = makePillButton("Все настройки", 0xFF1E293B, 0xFFF1F5F9, 13.5f);
+        fullBtn = makePillButton("Все настройки", 0xFF1E293B, 0xFFF1F5F9, 13.5f);
         fullBtn.setOnClickListener(new OnClickListener() {
             @Override public void onClick(View v) {
                 close();
@@ -189,6 +211,25 @@ public class AlarmsDrawerView extends FrameLayout {
         }
     }
 
+    /** Applies Day or calm bedside-crimson Night theme + dynamic accent color. */
+    public void applyTheme(boolean night, int accent) {
+        this.nightMode = night;
+        this.themeAccent = night ? 0xFF991B1B : accent;
+        panelBg.setColor(night ? 0xF5110404 : 0xF50B101B);
+        panelBg.setStroke(Math.max(1, dp(1)), night ? 0x44991B1B : 0x38FFFFFF);
+        titleTv.setTextColor(night ? 0xFFDC6868 : 0xFFF8FAFC);
+        divider.setBackgroundColor(night ? 0x33991B1B : 0x22FFFFFF);
+        updatePillBg(closeBtn, night ? 0xFF240808 : 0xFF1C2436, night ? 0xFFDC6868 : 0xFFE2E8F0);
+        updatePillBg(addBtn, night ? 0xFF7F1D1D : accent, night ? 0xFFFECACA : contrastText(accent));
+        updatePillBg(fullBtn, night ? 0xFF1D0707 : 0xFF1E293B, night ? 0xFFD97777 : 0xFFF1F5F9);
+    }
+
+    private void updatePillBg(Button b, int bgCol, int fgCol) {
+        GradientDrawable d = (GradientDrawable) b.getBackground();
+        d.setColor(bgCol);
+        b.setTextColor(fgCol);
+    }
+
     /** Called by MainActivity when user starts dragging left from the right edge. */
     public void beginDragOpen() {
         if (open) return;
@@ -196,9 +237,9 @@ public class AlarmsDrawerView extends FrameLayout {
         scrim.animate().cancel();
         animating = false;
         refresh();
+        refreshedForDrag = true;
         setVisibility(View.VISIBLE);
         setClickable(true);
-        dragOffsetX = drawerWidthPx;
         panel.setTranslationX(drawerWidthPx);
         scrim.setAlpha(0f);
     }
@@ -207,10 +248,9 @@ public class AlarmsDrawerView extends FrameLayout {
     public void updateDragOpen(float dx) {
         if (open) return;
         float tx = Math.max(0f, Math.min(drawerWidthPx, drawerWidthPx + dx));
-        dragOffsetX = tx;
         panel.setTranslationX(tx);
         float frac = 1f - (tx / Math.max(1f, (float) drawerWidthPx));
-        scrim.setAlpha(frac * 0.62f);
+        scrim.setAlpha(frac * (nightMode ? 0.72f : 0.62f));
     }
 
     public void finishDragOpen(float dx) {
@@ -219,17 +259,20 @@ public class AlarmsDrawerView extends FrameLayout {
         if (pulled > drawerWidthPx * 0.24f) {
             open();
         } else {
+            refreshedForDrag = false;
             close();
         }
     }
 
     public void open() {
+        boolean needRefresh = !refreshedForDrag;
+        refreshedForDrag = false;
         if (getVisibility() != View.VISIBLE) {
-            refresh();
+            if (needRefresh) refresh();
             setVisibility(View.VISIBLE);
             panel.setTranslationX(drawerWidthPx);
             scrim.setAlpha(0f);
-        } else {
+        } else if (needRefresh) {
             refresh();
         }
         setClickable(true);
@@ -248,7 +291,7 @@ public class AlarmsDrawerView extends FrameLayout {
                 })
                 .start();
         scrim.animate()
-                .alpha(0.62f)
+                .alpha(nightMode ? 0.72f : 0.62f)
                 .setDuration(260L)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
@@ -299,7 +342,7 @@ public class AlarmsDrawerView extends FrameLayout {
             if (dismissDragging && open) {
                 float tx = Math.max(0f, Math.min(drawerWidthPx, dx));
                 panel.setTranslationX(tx);
-                scrim.setAlpha((1f - tx / Math.max(1f, (float) drawerWidthPx)) * 0.62f);
+                scrim.setAlpha((1f - tx / Math.max(1f, (float) drawerWidthPx)) * (nightMode ? 0.72f : 0.62f));
             }
             return true;
         } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
@@ -317,15 +360,22 @@ public class AlarmsDrawerView extends FrameLayout {
     public void refresh() {
         final Context ctx = getContext();
         final List<AlarmItem> alarms = Prefs.getAlarms(ctx);
-        final int accent = Prefs.getAccentColor(ctx);
+        final boolean nm = nightMode;
+        final int accent = nm ? 0xFFB91C1C : Prefs.getAccentColor(ctx);
+        final int cardOnBg = nm ? 0xFF1D0707 : 0xFF172133;
+        final int cardOffBg = nm ? 0xFF120404 : 0xFF101622;
+        final int cardOffBd = nm ? 0xFF2F0D0D : 0xFF232C3F;
+        final int timeOnCol = nm ? 0xFFE57373 : 0xFFF8FAFC;
+        final int metaOnCol = nm ? 0xFFB55D5D : 0xFFCBD5E1;
+        final int offCol = nm ? 0xFF6E2D2D : 0xFF64748B;
 
         String cd = AlarmHelper.getCountdownText(ctx);
         subtitleTv.setText("Выкл".equals(cd) ? "Все будильники выключены" : ("Следующий: " + cd));
-        subtitleTv.setTextColor("Выкл".equals(cd) ? 0xFF94A3B8 : accent);
+        subtitleTv.setTextColor("Выкл".equals(cd) ? (nm ? 0xFF7F3A3A : 0xFF94A3B8) : accent);
 
         listHost.removeAllViews();
         if (alarms.isEmpty()) {
-            TextView empty = makeText("Нет будильников.\nНажмите «+ Добавить» ниже.", 14f, 0xFF94A3B8, false);
+            TextView empty = makeText("Нет будильников.\nНажмите «+ Добавить» ниже.", 14f, nm ? 0xFF9E4B4B : 0xFF94A3B8, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(12), dp(36), dp(12), dp(36));
             listHost.addView(empty);
@@ -334,22 +384,23 @@ public class AlarmsDrawerView extends FrameLayout {
 
         for (int i = 0; i < alarms.size(); i++) {
             final AlarmItem item = alarms.get(i);
+            final String lbl = (item.label != null && item.label.length() > 0) ? item.label : "Будильник";
             final LinearLayout card = new LinearLayout(ctx);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
             final GradientDrawable bg = new GradientDrawable();
-            bg.setColor(item.enabled ? 0xFF172133 : 0xFF101622);
+            bg.setColor(item.enabled ? cardOnBg : cardOffBg);
             bg.setCornerRadius(dp(14));
-            bg.setStroke(Math.max(1, dp(1)), item.enabled ? accent : 0xFF232C3F);
+            bg.setStroke(Math.max(1, dp(1)), item.enabled ? accent : cardOffBd);
             card.setBackground(bg);
             card.setPadding(dp(14), dp(10), dp(10), dp(10));
 
             LinearLayout info = new LinearLayout(ctx);
             info.setOrientation(LinearLayout.VERTICAL);
-            final TextView timeTv = makeText(item.getTimeString(), 27f, item.enabled ? 0xFFF8FAFC : 0xFF64748B, true);
+            final TextView timeTv = makeText(item.getTimeString(), 27f, item.enabled ? timeOnCol : offCol, true);
             info.addView(timeTv);
-            final TextView metaTv = makeText(item.label + " · " + item.getDaysSummary(), 12.5f,
-                    item.enabled ? 0xFFCBD5E1 : 0xFF64748B, false);
+            final TextView metaTv = makeText(lbl + " · " + item.getDaysSummary(), 12.5f,
+                    item.enabled ? metaOnCol : offCol, false);
             metaTv.setSingleLine(true);
             metaTv.setEllipsize(TextUtils.TruncateAt.END);
             info.addView(metaTv);
@@ -360,6 +411,9 @@ public class AlarmsDrawerView extends FrameLayout {
             card.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             Switch sw = new Switch(ctx);
+            sw.setTextOn("ВКЛ");
+            sw.setTextOff("ВЫКЛ");
+            sw.setSwitchMinWidth(dp(56));
             sw.setChecked(item.enabled);
             sw.setPadding(dp(8), dp(6), dp(4), dp(6));
             sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -370,14 +424,14 @@ public class AlarmsDrawerView extends FrameLayout {
                     Prefs.markConfigDirty(ctx);
                     ClockLogger.log(ctx, "alarm", "info",
                             isChecked ? "Будильник включён" : "Будильник выключен",
-                            item.getTimeString() + " " + item.label);
-                    bg.setColor(isChecked ? 0xFF172133 : 0xFF101622);
-                    bg.setStroke(Math.max(1, dp(1)), isChecked ? accent : 0xFF232C3F);
-                    timeTv.setTextColor(isChecked ? 0xFFF8FAFC : 0xFF64748B);
-                    metaTv.setTextColor(isChecked ? 0xFFCBD5E1 : 0xFF64748B);
+                            item.getTimeString() + " " + lbl);
+                    bg.setColor(isChecked ? cardOnBg : cardOffBg);
+                    bg.setStroke(Math.max(1, dp(1)), isChecked ? accent : cardOffBd);
+                    timeTv.setTextColor(isChecked ? timeOnCol : offCol);
+                    metaTv.setTextColor(isChecked ? metaOnCol : offCol);
                     String ncd = AlarmHelper.getCountdownText(ctx);
                     subtitleTv.setText("Выкл".equals(ncd) ? "Все будильники выключены" : ("Следующий: " + ncd));
-                    subtitleTv.setTextColor("Выкл".equals(ncd) ? 0xFF94A3B8 : accent);
+                    subtitleTv.setTextColor("Выкл".equals(ncd) ? (nm ? 0xFF7F3A3A : 0xFF94A3B8) : accent);
                     if (listener != null) listener.onAlarmsChanged();
                 }
             });
@@ -392,8 +446,13 @@ public class AlarmsDrawerView extends FrameLayout {
 
     private void showEditAlarmPicker(final List<AlarmItem> alarms, final AlarmItem item) {
         final Context ctx = getContext();
+        final boolean[] done = new boolean[1];
+        final boolean[] cancelled = new boolean[1];
         TimePickerDialog dlg = new TimePickerDialog(ctx, new TimePickerDialog.OnTimeSetListener() {
             @Override public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
+                // Guard against Android 4.4.2 KitKat TimePickerDialog onStop() double-fire & cancel-fire
+                if (done[0] || cancelled[0]) return;
+                done[0] = true;
                 item.hour = hourOfDay;
                 item.minute = minute;
                 item.enabled = true;
@@ -405,14 +464,26 @@ public class AlarmsDrawerView extends FrameLayout {
                 if (listener != null) listener.onAlarmsChanged();
             }
         }, item.hour, item.minute, true);
+        dlg.setButton(android.content.DialogInterface.BUTTON_NEGATIVE, "Отмена",
+                new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { cancelled[0] = true; }
+                });
+        dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+            @Override public void onCancel(android.content.DialogInterface d) { cancelled[0] = true; }
+        });
         dlg.setTitle("Время будильника");
         dlg.show();
     }
 
     private void showAddAlarmPicker() {
         final Context ctx = getContext();
+        final boolean[] done = new boolean[1];
+        final boolean[] cancelled = new boolean[1];
         TimePickerDialog dlg = new TimePickerDialog(ctx, new TimePickerDialog.OnTimeSetListener() {
             @Override public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
+                // Guard against Android 4.4.2 KitKat TimePickerDialog onStop() creating duplicate/ghost alarms
+                if (done[0] || cancelled[0]) return;
+                done[0] = true;
                 List<AlarmItem> alarms = Prefs.getAlarms(ctx);
                 AlarmItem created = new AlarmItem();
                 created.hour = hourOfDay;
@@ -431,6 +502,13 @@ public class AlarmsDrawerView extends FrameLayout {
                 if (listener != null) listener.onAlarmsChanged();
             }
         }, 7, 30, true);
+        dlg.setButton(android.content.DialogInterface.BUTTON_NEGATIVE, "Отмена",
+                new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) { cancelled[0] = true; }
+                });
+        dlg.setOnCancelListener(new android.content.DialogInterface.OnCancelListener() {
+            @Override public void onCancel(android.content.DialogInterface d) { cancelled[0] = true; }
+        });
         dlg.setTitle("Новый будильник");
         dlg.show();
     }

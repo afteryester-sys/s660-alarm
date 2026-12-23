@@ -99,6 +99,9 @@ public class ClockCanvasView extends View {
     private final SimpleDateFormat fmtShort = new SimpleDateFormat("EEE d", new Locale("ru"));
     final Calendar cal = Calendar.getInstance();
 
+    // Dynamic layout state read by WidgetRegistry (zero alloc)
+    boolean face1FullHero = false;
+
     // Cached formatted weather strings (rebuilt ONLY when values change — zero onDraw alloc)
     String wxFullText = "Барнаул · —°C";
     String wxCompactText = "Барнаул · —°";
@@ -825,6 +828,7 @@ public class ClockCanvasView extends View {
 
         int cardBg = bCol(0xFF121417, 0xFF0E0303, nb);
         int cardBorder = bCol(0xFF24282E, 0xFF330C0C, nb);
+        face1FullHero = (n == 0);
         float topCardBottom = n > 0 ? h * 0.455f : h * 0.90f;
         rf.set(w * 0.05f, h * 0.06f, w * 0.95f, topCardBottom);
         pFill.setColor(cardBg);

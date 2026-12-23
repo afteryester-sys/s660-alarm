@@ -149,7 +149,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                                             evaluateModesAndBrightness(false);
                                             int f = p.getInt(Prefs.KEY_FACE, 0);
                                             if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
-                                            if (alarmsDrawer != null && alarmsDrawer.isOpen()) alarmsDrawer.refresh();
+                                            if (alarmsDrawer != null) {
+                                                alarmsDrawer.applyTheme(clockView.effectiveNightTarget, Prefs.getAccentColor(MainActivity.this));
+                                                if (alarmsDrawer.isOpen()) alarmsDrawer.refresh();
+                                            }
                                             SettingsActivity.notifyRemoteConfigUpdated();
                                         }
                                     });
@@ -590,7 +593,14 @@ public class MainActivity extends Activity implements SensorEventListener {
                     if (!draggingHorizontal && !draggingVertical && !draggingMenuPull && !draggingAlarmsDrawer) {
                         if (startedOnRightEdge && dx < -22f && Math.abs(dx) > Math.abs(dyUp) * 1.15f) {
                             draggingAlarmsDrawer = true;
-                            if (alarmsDrawer != null) alarmsDrawer.beginDragOpen();
+                            MotionEvent cancelEv = MotionEvent.obtain(ev);
+                            cancelEv.setAction(MotionEvent.ACTION_CANCEL);
+                            gestureDetector.onTouchEvent(cancelEv);
+                            cancelEv.recycle();
+                            if (alarmsDrawer != null) {
+                                alarmsDrawer.applyTheme(clockView.effectiveNightTarget, Prefs.getAccentColor(MainActivity.this));
+                                alarmsDrawer.beginDragOpen();
+                            }
                         } else if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dyUp) * 1.25f) {
                             draggingHorizontal = true;
                         } else if (downY > h * 0.62f && dyUp > 20f && Math.abs(dyUp) > Math.abs(dx)) {

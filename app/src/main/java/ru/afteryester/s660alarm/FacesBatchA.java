@@ -494,7 +494,7 @@ final class FacesBatchA {
             drawFooter(v, c, px + pw * 0.5f, h * 0.878f, pw * 0.85f, h * 0.036f, pri, Paint.Align.CENTER, ps[i]);
             px += pw + w * 0.015f;
         }
-        drawFooter(v, c, w * 0.5f, h * 0.09f, w * 0.6f, h * 0.038f, sec, Paint.Align.CENTER, v.dateUpper);
+        drawFooter(v, c, w * 0.5f, h * 0.09f, w * 0.48f, h * 0.038f, sec, Paint.Align.CENTER, v.dateUpper);
     }
 
     // 29. Фигурный Обод (Гугл)

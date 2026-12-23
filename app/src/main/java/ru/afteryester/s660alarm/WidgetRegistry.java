@@ -168,6 +168,17 @@ final class WidgetRegistry {
     private static final boolean[] P_ACTIVE = new boolean[MAX_POOL];
     private static final float[] ITEM_W = new float[MAX_POOL];
 
+    // Cached formatted strings for zero steady-state onDraw() allocations
+    private static int cBatRound = Integer.MIN_VALUE;
+    private static String cBatStr = "0%";
+    private static int cRamMb = Integer.MIN_VALUE;
+    private static String cRamStr = "ОЗУ 0 МБ";
+    private static int cDayPct = Integer.MIN_VALUE;
+    private static String cDayStr = "ДЕНЬ 0%";
+    private static boolean cAlOn = false;
+    private static int cAlH = -1, cAlM = -1;
+    private static String cAlStr = "Выкл";
+
     private static final FaceConfig[] FACES = new FaceConfig[Prefs.FACE_COUNT];
 
     private static FacePalette pal(int bgD, int bgN, int bdD, int bdN, int txD, int txN, int muD, int muN, int acD, int acN) {
@@ -210,7 +221,7 @@ final class WidgetRegistry {
             pal(0xFF14181F, 0xFF100303, 0xFF2E3542, 0xFF3A0F0F, 0xFFF2F5F9, 0xFFCC2E2E, 0xFF7F8A9C, 0xFF7F1D1D, 0xFFFF4F17, 0xFFDC2626),
             M_BATTERY | M_RAM | M_WIFI | M_ALARM | M_TEMP | M_LIGHT | M_DAYPROG | M_OTA,
             s(0.72f, 0.372f, 0.24f, 0.056f, STYLE_MONO_HUD, ALIGN_LEFT, 1, false),
-            s(0.032f, 0.50f, 0.145f, 0.62f, STYLE_STACK, ALIGN_LEFT, 4, false)
+            s(0.024f, 0.50f, 0.132f, 0.62f, STYLE_STACK, ALIGN_LEFT, 4, false)
         );
         // 4. Материалы Ю — pill cleanly below 2xN pastel grid + subtle header above grid
         FACES[4] = new FaceConfig(
@@ -223,7 +234,7 @@ final class WidgetRegistry {
         FACES[5] = new FaceConfig(
             palDyn(0xFF10151F, 0xFF120303, 0x44E2E8F0, 0x447F1D1D, 0xFFF5F5F7, 0xFFCC2E2E, 0xFF9CA3AF, 0xFF7F1D1D),
             M_BATTERY | M_RAM | M_WIFI | M_ALARM | M_LIGHT | M_TEMP | M_DAYPROG | M_OTA,
-            s(0.038f, 0.50f, 0.155f, 0.68f, STYLE_STACK, ALIGN_LEFT, 5, false),
+            s(0.024f, 0.50f, 0.142f, 0.68f, STYLE_STACK, ALIGN_LEFT, 5, false),
             null
         );
         // 6. Точки Матрица — monochrome dot-matrix HUD strip above digits
@@ -244,7 +255,7 @@ final class WidgetRegistry {
         FACES[8] = new FaceConfig(
             palDyn(0xFF1A1B20, 0xFF120303, 0xFF333640, 0xFF3B0E0E, 0xFFF2F2F0, 0xFFCC3333, 0xFF8E8E93, 0xFF7F1D1D),
             M_BATTERY | M_RAM | M_WIFI | M_ALARM | M_LIGHT | M_TEMP | M_DAYPROG | M_OTA,
-            s(0.60f, 0.082f, 0.34f, 0.062f, STYLE_RETRO, ALIGN_CENTER, 1, false),
+            s(0.56f, 0.082f, 0.28f, 0.062f, STYLE_RETRO, ALIGN_CENTER, 1, false),
             null
         );
         // 9. Кибер Прибор — full-width bottom terminal strip strictly inside corner brackets
@@ -307,7 +318,7 @@ final class WidgetRegistry {
         FACES[17] = new FaceConfig(
             palDyn(0x880B0B14, 0x88120303, 0x99FFFFFF, 0x88991B1B, 0xFFFFFFFF, 0xFFFFB4B4, 0xBBFFFFFF, 0xFF7F1D1D),
             M_BATTERY | M_RAM | M_WIFI | M_ALARM | M_OTA,
-            s(0.50f, 0.19f, 0.44f, 0.064f, STYLE_MONO_HUD, ALIGN_CENTER, 1, true),
+            s(0.50f, 0.244f, 0.64f, 0.056f, STYLE_MONO_HUD, ALIGN_CENTER, 1, true),
             null
         );
         // 18. Авиационный Прибор — cockpit side telemetry columns beside dial
@@ -335,7 +346,7 @@ final class WidgetRegistry {
         FACES[21] = new FaceConfig(
             pal(0xCC1A0F08, 0xCC120303, 0xFF6E4121, 0xFF4A1212, 0xFFFFE0A3, 0xFFCC3333, 0xFFA87854, 0xFF7F1D1D, 0xFFFF6B00, 0xFFDC2626),
             M_BATTERY | M_RAM | M_WIFI | M_ALARM | M_OTA,
-            s(0.50f, 0.115f, 0.44f, 0.064f, STYLE_RETRO, ALIGN_CENTER, 2, true),
+            s(0.50f, 0.168f, 0.64f, 0.058f, STYLE_RETRO, ALIGN_CENTER, 2, true),
             null
         );
 
@@ -386,8 +397,8 @@ final class WidgetRegistry {
         FACES[28] = new FaceConfig(
             pal(0xFFCCE4DA, 0xFF1B0C08, 0x661B8A6B, 0x55943E26, 0xFF132A22, 0xFFCE6744, 0xFF4E6F62, 0xFF6E3422, 0xFF1B8A6B, 0xFF943E26),
             M_BATTERY | M_TEMP | M_WIFI | M_LIGHT,
-            s(0.045f, 0.082f, 0.26f, 0.062f, STYLE_PILL, ALIGN_LEFT, 1, false),
-            s(0.955f, 0.082f, 0.26f, 0.062f, STYLE_PILL, ALIGN_RIGHT, 1, false)
+            s(0.030f, 0.082f, 0.20f, 0.062f, STYLE_PILL, ALIGN_LEFT, 1, false),
+            s(0.970f, 0.082f, 0.20f, 0.062f, STYLE_PILL, ALIGN_RIGHT, 1, false)
         );
         // 29. Фигурный Обод — soft lavender/white chip flanks beside scalloped dial
         FACES[29] = new FaceConfig(
@@ -421,7 +432,7 @@ final class WidgetRegistry {
         FACES[33] = new FaceConfig(
             pal(0xFF252C3D, 0xFF1D0C0A, 0x663D7EFF, 0x667A2E1B, 0xFFF7F8FA, 0xFFCF6543, 0xFF9CA6B8, 0xFF6B3121, 0xFF3D7EFF, 0xFF9E3A24),
             M_WIFI | M_BATTERY | M_RAM_PCT | M_CPU,
-            s(0.61f, 0.145f, 0.28f, 0.074f, STYLE_PILL, ALIGN_RIGHT, 1, false),
+            s(0.625f, 0.092f, 0.26f, 0.062f, STYLE_PILL, ALIGN_RIGHT, 1, false),
             null
         );
         // 34. Тихая Линия — pure typographic ink line top-left opposite alarm
@@ -435,7 +446,7 @@ final class WidgetRegistry {
         FACES[35] = new FaceConfig(
             pal(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xFFEAEAEA, 0xFFB85134, 0xFF6B6D72, 0xFF592619, 0xFFD4D4D4, 0xFF8A3923),
             M_BATTERY | M_RAM_PCT | M_TEMP | M_WIFI,
-            s(0.50f, 0.078f, 0.72f, 0.056f, STYLE_INLINE, ALIGN_CENTER, 3, true),
+            s(0.50f, 0.100f, 0.72f, 0.056f, STYLE_INLINE, ALIGN_CENTER, 3, true),
             null
         );
         // 36. Воздух Бумаги — delicate carmine/taupe inline strip strictly above paper frame
@@ -479,7 +490,7 @@ final class WidgetRegistry {
         FACES[41] = new FaceConfig(
             pal(0xAA081F15, 0xAA100503, 0x7757FF9A, 0x668C3B1F, 0xFF57FF9A, 0xFFB8522E, 0xFF247849, 0xFF522314, 0xFFA8FFD0, 0xFF8C3B1F),
             M_BATTERY | M_WIFI | M_TEMP | M_RAM_PCT | M_SIGNAL_DBM | M_CPU,
-            s(0.50f, 0.082f, 0.82f, 0.062f, STYLE_MONO_HUD, ALIGN_CENTER, 3, true),
+            s(0.50f, 0.112f, 0.82f, 0.058f, STYLE_MONO_HUD, ALIGN_CENTER, 3, true),
             null
         );
         // 42. Магнитная Кассета — cream label readout nestled in right side of orange header strip
@@ -600,8 +611,8 @@ final class WidgetRegistry {
         FACES[58] = new FaceConfig(
             pal(0xFF181B21, 0xFF100605, 0x88FF7F3E, 0x77A6421E, 0xFFF2F4F7, 0xFFCB6342, 0xFF8A94A3, 0xFF5E2E20, 0xFFFF7F3E, 0xFFA6421E),
             M_TEMP | M_BATTERY | M_CPU | M_DAYPROG | M_WIFI | M_STORAGE | M_RAM_PCT,
-            s(0.055f, 0.098f, 0.27f, 0.064f, STYLE_BADGE_LUX, ALIGN_LEFT, 1, false),
-            s(0.945f, 0.098f, 0.27f, 0.064f, STYLE_BADGE_LUX, ALIGN_RIGHT, 1, false)
+            s(0.040f, 0.098f, 0.21f, 0.064f, STYLE_BADGE_LUX, ALIGN_LEFT, 1, false),
+            s(0.960f, 0.098f, 0.21f, 0.064f, STYLE_BADGE_LUX, ALIGN_RIGHT, 1, false)
         );
         // 59. Янтарный Горизонт — warm liquid-amber pill resting under mirrored reflection
         FACES[59] = new FaceConfig(
@@ -638,25 +649,40 @@ final class WidgetRegistry {
         if (nb < 0.2f && !v.sleepTarget) {
             skipMask |= M_NIGHT;
         }
-        int total = collectEnabled(v, prefs, skipMask, M_ALL);
-        if (total == 0) return; // Clean empty space — NO placeholders or stubs!
-
         FacePalette pal = cfg.pal;
         int bgCol = v.bCol(pal.bgDay, pal.bgNight, nb);
         int bdCol = v.bCol(pal.borderDay, pal.borderNight, nb);
         int txCol = v.bCol(pal.textDay, pal.textNight, nb);
         int muCol = v.bCol(pal.mutedDay, pal.mutedNight, nb);
         int acCol = pal.useDynamicAccent ? accent : v.bCol(pal.accDay, pal.accNight, nb);
+        float y1Override = (faceId == 1 && v.face1FullHero) ? 0.76f : -1f;
 
-        int n1 = Math.min(total, cfg.s1.maxItems);
-        if (n1 > 0) {
-            drawSlot(v, c, w, h, cfg.s1, 0, n1, bgCol, bdCol, txCol, muCol, acCol, nb);
-        }
-
-        if (cfg.s2 != null && total > n1) {
-            int n2 = Math.min(total - n1, cfg.s2.maxItems);
-            if (n2 > 0) {
-                drawSlot(v, c, w, h, cfg.s2, n1, n2, bgCol, bdCol, txCol, muCol, acCol, nb);
+        if (cfg.s1.allowMask == M_ALL && (cfg.s2 == null || cfg.s2.allowMask == M_ALL)) {
+            int total = collectEnabled(v, prefs, skipMask, M_ALL);
+            if (total == 0) return; // Clean empty space — NO placeholders or stubs!
+            int n1 = Math.min(total, cfg.s1.maxItems);
+            if (n1 > 0) {
+                drawSlot(v, c, w, h, cfg.s1, y1Override, 0, n1, bgCol, bdCol, txCol, muCol, acCol, nb);
+            }
+            if (cfg.s2 != null && total > n1) {
+                int n2 = Math.min(total - n1, cfg.s2.maxItems);
+                if (n2 > 0) {
+                    drawSlot(v, c, w, h, cfg.s2, -1f, n1, n2, bgCol, bdCol, txCol, muCol, acCol, nb);
+                }
+            }
+        } else {
+            // Per-slot allowMask path with deduplication so s2 never repeats an s1 widget
+            int n1 = Math.min(collectEnabled(v, prefs, skipMask, cfg.s1.allowMask), cfg.s1.maxItems);
+            long usedMask = 0L;
+            for (int i = 0; i < n1; i++) usedMask |= P_DEF[i].mask;
+            if (n1 > 0) {
+                drawSlot(v, c, w, h, cfg.s1, y1Override, 0, n1, bgCol, bdCol, txCol, muCol, acCol, nb);
+            }
+            if (cfg.s2 != null) {
+                int n2 = Math.min(collectEnabled(v, prefs, skipMask | usedMask, cfg.s2.allowMask), cfg.s2.maxItems);
+                if (n2 > 0) {
+                    drawSlot(v, c, w, h, cfg.s2, -1f, 0, n2, bgCol, bdCol, txCol, muCol, acCol, nb);
+                }
             }
         }
     }
@@ -682,19 +708,29 @@ final class WidgetRegistry {
         switch (id) {
             case 0: // WEATHER
                 return full ? (isThumb ? v.wxThumbText : v.wxFullText) : v.wxCompactText;
-            case 1: { // ALARM
+            case 1: { // ALARM (cached)
                 boolean on = prefs.getBoolean(Prefs.KEY_ALARM_ENABLED, false);
-                if (!on) return "Выкл";
-                return v.two2(prefs.getInt(Prefs.KEY_ALARM_HOUR, 7)) + ":" + v.two2(prefs.getInt(Prefs.KEY_ALARM_MIN, 30));
+                int ah = prefs.getInt(Prefs.KEY_ALARM_HOUR, 7);
+                int am = prefs.getInt(Prefs.KEY_ALARM_MIN, 30);
+                if (on != cAlOn || ah != cAlH || am != cAlM) {
+                    cAlOn = on; cAlH = ah; cAlM = am;
+                    cAlStr = on ? (v.two2(ah) + ":" + v.two2(am)) : "Выкл";
+                }
+                return cAlStr;
             }
-            case 2: // BATTERY
-                return Math.round(v.smoothBat) + "%";
+            case 2: { // BATTERY (cached)
+                int br = Math.round(v.smoothBat);
+                if (br != cBatRound) { cBatRound = br; cBatStr = br + "%"; }
+                return cBatStr;
+            }
             case 3: // WIFI
                 return v.wifiLabel;
             case 4: // MOON
                 return v.moonPhaseShort();
-            case 5: // RAM MB
-                return "ОЗУ " + v.ramFreeMb + " МБ";
+            case 5: { // RAM MB (cached)
+                if (v.ramFreeMb != cRamMb) { cRamMb = v.ramFreeMb; cRamStr = "ОЗУ " + cRamMb + " МБ"; }
+                return cRamStr;
+            }
             case 6: // TEMP
                 return v.tempText();
             case 7: // CPU
@@ -707,8 +743,12 @@ final class WidgetRegistry {
                 return v.storageText();
             case 11: // LIGHT
                 return v.luxText();
-            case 12: // DAYPROG
-                return full ? v.dayProgressText() : ("ДЕНЬ " + Math.round(dayPct(v)) + "%");
+            case 12: { // DAYPROG (cached compact)
+                if (full) return v.dayProgressText();
+                int dp = Math.round(dayPct(v));
+                if (dp != cDayPct) { cDayPct = dp; cDayStr = "ДЕНЬ " + dp + "%"; }
+                return cDayStr;
+            }
             case 13: // YEARPROG
                 return v.yearProgressText();
             case 14: // UPTIME
@@ -734,9 +774,14 @@ final class WidgetRegistry {
         return true;
     }
 
-    private static void drawSlot(ClockCanvasView v, Canvas c, int w, int h, SlotSpec sp,
+    private static void drawSlot(ClockCanvasView v, Canvas c, int w, int h, SlotSpec sp, float ayOverride,
                                  int start, int count, int bgCol, int bdCol, int txCol, int muCol, int acCol, float nb) {
         if (count <= 0) return;
+
+        if (sp.style == STYLE_STACK) {
+            drawStackSlot(v, c, w, h, sp, ayOverride, start, count, txCol, muCol, acCol, nb);
+            return;
+        }
 
         SharedPreferences prefs = Prefs.get(v.getContext());
         if (sp.fullText && count <= 2) {
@@ -745,12 +790,10 @@ final class WidgetRegistry {
             }
         }
 
-        if (sp.style == STYLE_STACK) {
-            drawStackSlot(v, c, w, h, sp, start, count, txCol, muCol, acCol, nb);
-            return;
-        }
-
-        float ph = Math.max(18f, h * sp.boxH);
+        float minPh = v.isStoreThumb ? 7f : 18f;
+        float minBaseTs = v.isStoreThumb ? 4.2f : 9.5f;
+        float minTs = v.isStoreThumb ? 3.5f : 8.5f;
+        float ph = Math.max(minPh, h * sp.boxH);
         float maxSlotW = w * sp.maxW;
         float iconS = ph * 0.56f;
         float sepGap = (sp.style == STYLE_INLINE) ? ph * 0.55f : ph * 0.30f;
@@ -758,7 +801,7 @@ final class WidgetRegistry {
         boolean mono = (sp.style == STYLE_MONO_HUD);
         Paint tp = mono ? v.pMono : ((sp.style == STYLE_BADGE_LUX) ? v.pSerif : v.pTextBold);
         float baseTs = ph * (mono ? 0.44f : (sp.style == STYLE_INLINE ? 0.52f : 0.46f));
-        if (baseTs < 9.5f) baseTs = 9.5f;
+        if (baseTs < minBaseTs) baseTs = minBaseTs;
 
         float ts = baseTs;
         float totalW = 0f;
@@ -775,9 +818,9 @@ final class WidgetRegistry {
                 totalW += ITEM_W[i];
                 if (i < count - 1) totalW += sepGap;
             }
-            if (totalW <= maxSlotW || ts <= 8.5f) break;
+            if (totalW <= maxSlotW || ts <= minTs) break;
             float scale = Math.max(0.55f, (maxSlotW - padX * 2f) / Math.max(1f, totalW - padX * 2f));
-            ts = Math.max(8.5f, ts * scale);
+            ts = Math.max(minTs, ts * scale);
         }
 
         while (count > 1 && totalW > maxSlotW) {
@@ -787,7 +830,7 @@ final class WidgetRegistry {
 
         float drawW = Math.min(totalW, maxSlotW);
         float anchorX = w * sp.ax;
-        float cy = h * sp.ay;
+        float cy = h * (ayOverride >= 0f ? ayOverride : sp.ay);
         float left;
         if (sp.align == ALIGN_LEFT) left = anchorX;
         else if (sp.align == ALIGN_RIGHT) left = anchorX - drawW;
@@ -847,8 +890,9 @@ final class WidgetRegistry {
 
             float rem = (left + drawW - padX) - x;
             float drawTs = ts;
-            if (rem > 10f && tp.measureText(txt) > rem + 1f) {
-                drawTs = Math.max(8f, ts * (rem / tp.measureText(txt)));
+            float drawMinTs = v.isStoreThumb ? 3.2f : 8f;
+            if (rem > 6f && tp.measureText(txt) > rem + 1f) {
+                drawTs = Math.max(drawMinTs, ts * (rem / tp.measureText(txt)));
                 tp.setTextSize(drawTs);
             }
             tp.setColor(itemTx);
@@ -864,16 +908,19 @@ final class WidgetRegistry {
         }
     }
 
-    private static void drawStackSlot(ClockCanvasView v, Canvas c, int w, int h, SlotSpec sp,
+    private static void drawStackSlot(ClockCanvasView v, Canvas c, int w, int h, SlotSpec sp, float ayOverride,
                                       int start, int count, int txCol, int muCol, int acCol, float nb) {
         SharedPreferences prefs = Prefs.get(v.getContext());
         float maxW = w * sp.maxW;
         float totalH = h * sp.boxH;
         float rowH = Math.min(h * 0.068f, totalH / Math.max(1, count));
         float usedH = rowH * count;
-        float topY = h * sp.ay - usedH * 0.5f;
+        float topY = h * (ayOverride >= 0f ? ayOverride : sp.ay) - usedH * 0.5f;
         float anchorX = w * sp.ax;
-        float ts = Math.max(10f, rowH * 0.44f);
+        float minTs = v.isStoreThumb ? 4.0f : 10f;
+        float fitMinTs = v.isStoreThumb ? 3.2f : 8.5f;
+        float iconGap = Math.max(2f, rowH * 0.16f);
+        float ts = Math.max(minTs, rowH * 0.44f);
         float iconS = rowH * 0.46f;
 
         Paint tp = v.pTextBold;
@@ -884,8 +931,8 @@ final class WidgetRegistry {
             int col = act ? txCol : muCol;
             float cy = topY + i * rowH + rowH * 0.5f;
 
-            float hasIcon = (d.icon != ICON_NONE) ? (iconS + 6f) : 0f;
-            float fitTs = v.fitTextSize(tp, txt, ts, Math.max(18f, maxW - hasIcon), 8.5f);
+            float hasIcon = (d.icon != ICON_NONE) ? (iconS + iconGap) : 0f;
+            float fitTs = v.fitTextSize(tp, txt, ts, Math.max(12f, maxW - hasIcon), fitMinTs);
             tp.setTextSize(fitTs);
             tp.setColor(col);
             float tw = tp.measureText(txt);
@@ -895,13 +942,13 @@ final class WidgetRegistry {
                 tp.setTextAlign(Paint.Align.RIGHT);
                 c.drawText(txt, anchorX, base, tp);
                 if (d.icon != ICON_NONE) {
-                    drawMiniIcon(v, c, d.icon, anchorX - tw - 6f - iconS * 0.5f, cy, iconS * 0.46f, acCol, col, muCol, nb, prefs);
+                    drawMiniIcon(v, c, d.icon, anchorX - tw - iconGap - iconS * 0.5f, cy, iconS * 0.46f, acCol, col, muCol, nb, prefs);
                 }
             } else if (sp.align == ALIGN_LEFT) {
                 float tx = anchorX;
                 if (d.icon != ICON_NONE) {
                     drawMiniIcon(v, c, d.icon, anchorX + iconS * 0.5f, cy, iconS * 0.46f, acCol, col, muCol, nb, prefs);
-                    tx += iconS + 6f;
+                    tx += iconS + iconGap;
                 }
                 tp.setTextAlign(Paint.Align.LEFT);
                 c.drawText(txt, tx, base, tp);
@@ -910,7 +957,7 @@ final class WidgetRegistry {
                 float bx = anchorX - blockW * 0.5f;
                 if (d.icon != ICON_NONE) {
                     drawMiniIcon(v, c, d.icon, bx + iconS * 0.5f, cy, iconS * 0.46f, acCol, col, muCol, nb, prefs);
-                    bx += iconS + 6f;
+                    bx += iconS + iconGap;
                 }
                 tp.setTextAlign(Paint.Align.LEFT);
                 c.drawText(txt, bx, base, tp);

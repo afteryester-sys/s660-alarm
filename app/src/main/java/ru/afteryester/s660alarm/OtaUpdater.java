@@ -419,71 +419,91 @@ public class OtaUpdater {
         }
     }
 
+    // KitKat 4.4.2 mksh-safe KingoRoot policy updater (does NOT depend on external printf/stat/tr)
     private static final String KINGO_POLICY_FN =
+            "if [ \"$(print -r -- s660ok 2>/dev/null)\" = \"s660ok\" ]; then\n" +
+            "  S660_OUT=print\n" +
+            "  S660_CR=$(print '\\r')\n" +
+            "elif command -v printf >/dev/null 2>&1; then\n" +
+            "  S660_OUT=printf\n" +
+            "  S660_CR=$(printf '\\r')\n" +
+            "else\n" +
+            "  S660_OUT=echo\n" +
+            "  S660_CR=\"\"\n" +
+            "fi\n" +
+            "s660_wl() {\n" +
+            "  if [ \"$S660_OUT\" = \"print\" ]; then print -r -- \"$1\"\n" +
+            "  elif [ \"$S660_OUT\" = \"printf\" ]; then printf '%s\\n' \"$1\"\n" +
+            "  else echo \"$1\"; fi\n" +
+            "}\n" +
             "s660_apply_kingo_policy() {\n" +
+            "  APP_UID=\"$1\"\n" +
+            "  case \"$APP_UID\" in ''|*[!0-9]*) APP_UID=10116 ;; esac\n" +
             "  CFG=/data/data/kingoroot.supersu/files/supersu.cfg\n" +
             "  if [ -f \"$CFG\" ]; then\n" +
             "    [ -f \"${CFG}.s660bak\" ] || cp \"$CFG\" \"${CFG}.s660bak\" 2>/dev/null || true\n" +
             "    TMP=/data/local/tmp/s660_supersu_tmp.cfg\n" +
             "    : > \"$TMP\"\n" +
-            "    CR=$(printf '\\r')\n" +
             "    SEC=\"\"\n" +
             "    SEEN_DEF=0; DEF_A=0; DEF_N=0\n" +
             "    SEEN_APP=0; APP_A=0; APP_N=0\n" +
             "    while IFS= read -r LINE || [ -n \"$LINE\" ]; do\n" +
-            "      LINE=\"${LINE%$CR}\"\n" +
+            "      [ -n \"$S660_CR\" ] && LINE=\"${LINE%$S660_CR}\"\n" +
             "      case \"$LINE\" in\n" +
             "        \\[*\\])\n" +
             "          if [ \"$SEC\" = \"default\" ]; then\n" +
-            "            [ \"$DEF_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
-            "            [ \"$DEF_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "            [ \"$DEF_A\" = \"1\" ] || s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "            [ \"$DEF_N\" = \"1\" ] || s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then\n" +
-            "            [ \"$APP_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
-            "            [ \"$APP_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "            [ \"$APP_A\" = \"1\" ] || s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "            [ \"$APP_N\" = \"1\" ] || s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "          fi\n" +
             "          case \"$LINE\" in\n" +
             "            \"[default]\") SEC=\"default\"; SEEN_DEF=1 ;;\n" +
             "            \"[ru.afteryester.s660alarm]\") SEC=\"ru.afteryester.s660alarm\"; SEEN_APP=1 ;;\n" +
             "            *) SEC=\"other\" ;;\n" +
             "          esac\n" +
-            "          printf '%s\\n' \"$LINE\" >> \"$TMP\"\n" +
+            "          s660_wl \"$LINE\" >> \"$TMP\"\n" +
             "          ;;\n" +
             "        access=*)\n" +
-            "          if [ \"$SEC\" = \"default\" ]; then printf 'access=1\\n' >> \"$TMP\"; DEF_A=1\n" +
-            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then printf 'access=1\\n' >> \"$TMP\"; APP_A=1\n" +
-            "          else printf '%s\\n' \"$LINE\" >> \"$TMP\"; fi\n" +
+            "          if [ \"$SEC\" = \"default\" ]; then s660_wl \"access=1\" >> \"$TMP\"; DEF_A=1\n" +
+            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then s660_wl \"access=1\" >> \"$TMP\"; APP_A=1\n" +
+            "          else s660_wl \"$LINE\" >> \"$TMP\"; fi\n" +
             "          ;;\n" +
             "        notify=*)\n" +
-            "          if [ \"$SEC\" = \"default\" ]; then printf 'notify=0\\n' >> \"$TMP\"; DEF_N=1\n" +
-            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then printf 'notify=0\\n' >> \"$TMP\"; APP_N=1\n" +
-            "          else printf '%s\\n' \"$LINE\" >> \"$TMP\"; fi\n" +
+            "          if [ \"$SEC\" = \"default\" ]; then s660_wl \"notify=0\" >> \"$TMP\"; DEF_N=1\n" +
+            "          elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then s660_wl \"notify=0\" >> \"$TMP\"; APP_N=1\n" +
+            "          else s660_wl \"$LINE\" >> \"$TMP\"; fi\n" +
             "          ;;\n" +
             "        *)\n" +
-            "          printf '%s\\n' \"$LINE\" >> \"$TMP\"\n" +
+            "          s660_wl \"$LINE\" >> \"$TMP\"\n" +
             "          ;;\n" +
             "      esac\n" +
             "    done < \"$CFG\"\n" +
             "    if [ \"$SEC\" = \"default\" ]; then\n" +
-            "      [ \"$DEF_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
-            "      [ \"$DEF_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "      [ \"$DEF_A\" = \"1\" ] || s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "      [ \"$DEF_N\" = \"1\" ] || s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "    elif [ \"$SEC\" = \"ru.afteryester.s660alarm\" ]; then\n" +
-            "      [ \"$APP_A\" = \"1\" ] || printf 'access=1\\n' >> \"$TMP\"\n" +
-            "      [ \"$APP_N\" = \"1\" ] || printf 'notify=0\\n' >> \"$TMP\"\n" +
+            "      [ \"$APP_A\" = \"1\" ] || s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "      [ \"$APP_N\" = \"1\" ] || s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "    fi\n" +
             "    if [ \"$SEEN_DEF\" = \"0\" ]; then\n" +
-            "      printf '\\n[default]\\naccess=1\\nnotify=0\\n' >> \"$TMP\"\n" +
+            "      s660_wl \"\" >> \"$TMP\"\n" +
+            "      s660_wl \"[default]\" >> \"$TMP\"\n" +
+            "      s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "      s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "    fi\n" +
             "    if [ \"$SEEN_APP\" = \"0\" ]; then\n" +
-            "      set -- $(ls -ldn /data/data/ru.afteryester.s660alarm 2>/dev/null)\n" +
-            "      APP_UID=\"$2\"\n" +
-            "      case \"$APP_UID\" in ''|*[!0-9]*) APP_UID=\"\" ;; *) [ \"$APP_UID\" -lt 10000 ] && case \"$3\" in ''|*[!0-9]*) ;; *) [ \"$3\" -ge 10000 ] && APP_UID=\"$3\" ;; esac ;; esac\n" +
-            "      case \"$APP_UID\" in ''|*[!0-9]*) APP_UID=116 ;; esac\n" +
-            "      printf '\\n[ru.afteryester.s660alarm]\\nuid=%s\\naccess=1\\nnotify=0\\n' \"$APP_UID\" >> \"$TMP\"\n" +
+            "      s660_wl \"\" >> \"$TMP\"\n" +
+            "      s660_wl \"[ru.afteryester.s660alarm]\" >> \"$TMP\"\n" +
+            "      s660_wl \"uid=$APP_UID\" >> \"$TMP\"\n" +
+            "      s660_wl \"access=1\" >> \"$TMP\"\n" +
+            "      s660_wl \"notify=0\" >> \"$TMP\"\n" +
             "    fi\n" +
             "    if [ -s \"$TMP\" ]; then\n" +
             "      cat \"$TMP\" > \"$CFG\"\n" +
             "      chmod 600 \"$CFG\"\n" +
-            "      echo \"cfg=updated\" >> /data/local/tmp/s660_ota_res.log\n" +
+            "      echo \"cfg=updated uid=$APP_UID out=$S660_OUT\" >> /data/local/tmp/s660_ota_res.log\n" +
             "    fi\n" +
             "    rm -f \"$TMP\"\n" +
             "  fi\n" +
@@ -498,8 +518,9 @@ public class OtaUpdater {
         try {
             Process p = Runtime.getRuntime().exec("su");
             DataOutputStream os = new DataOutputStream(p.getOutputStream());
+            int myUid = android.os.Process.myUid();
             os.writeBytes(KINGO_POLICY_FN);
-            os.writeBytes("s660_apply_kingo_policy\n");
+            os.writeBytes("s660_apply_kingo_policy " + myUid + "\n");
             os.writeBytes("chmod 644 " + apkPath + "\n");
             os.writeBytes("cp " + apkPath + " /data/local/tmp/s660_alarm_update.apk\n");
             os.writeBytes("chmod 644 /data/local/tmp/s660_alarm_update.apk\n");
@@ -507,7 +528,7 @@ public class OtaUpdater {
             os.writeBytes("echo \"$RES\" > /data/local/tmp/s660_ota_res.log\n");
             os.writeBytes("echo \"$RES\"\n");
             os.writeBytes("rm -f /data/local/tmp/s660_alarm_update.apk\n");
-            os.writeBytes("case \"$RES\" in *Success*) (sleep 2; s660_apply_kingo_policy; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) </dev/null >/dev/null 2>&1 & ;; esac\n");
+            os.writeBytes("case \"$RES\" in *Success*) (trap '' HUP; sleep 2; s660_apply_kingo_policy " + myUid + "; am start -n ru.afteryester.s660alarm/.MainActivity >/dev/null 2>&1) </dev/null >/dev/null 2>&1 & ;; esac\n");
             os.writeBytes("exit\n");
             os.flush();
             os.close();

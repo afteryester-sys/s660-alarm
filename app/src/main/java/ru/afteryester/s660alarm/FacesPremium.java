@@ -384,7 +384,7 @@ final class FacesPremium {
         v.pTextBold.setTextSize(h * 0.24f);
         v.pTextBold.setColor(pri);
         v.drawSmoothDigit(c, v.hStr + ":" + v.mStr, v.prevHStr + ":" + v.prevMStr, w * 0.5f, h * 0.34f, v.pTextBold, Math.max(v.hrChangeUp, v.minChangeUp), nowUp, h * 0.025f);
-        FacesBatchA.drawFooter(v, c, w * 0.5f, h * 0.11f, w * 0.6f, h * 0.036f, sec, Paint.Align.CENTER, v.dateUpper + "  •  " + v.tempText());
+        FacesBatchA.drawFooter(v, c, w * 0.5f, h * 0.11f, w * 0.44f, h * 0.036f, sec, Paint.Align.CENTER, v.dateUpper + "  •  " + v.tempText());
 
         // Three recessed tricompax subdials
         float[] scx = {w * 0.24f, w * 0.50f, w * 0.76f};
