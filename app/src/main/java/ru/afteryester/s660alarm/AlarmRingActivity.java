@@ -3,7 +3,11 @@ package ru.afteryester.s660alarm;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -12,11 +16,14 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.os.Vibrator;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
@@ -25,6 +32,10 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
+/**
+ * Full-screen bedside alarm activity with smooth breathing sunrise halo,
+ * gentle clock pulse, eased slide-up controls, and fade-out dismissal (API 19).
+ */
 public class AlarmRingActivity extends Activity {
     private static volatile boolean sRinging = false;
     public static boolean isRinging() { return sRinging; }
@@ -33,6 +44,7 @@ public class AlarmRingActivity extends Activity {
     private Vibrator vibrator;
     private final Handler handler = new Handler();
     private float currentBright = 0.08f;
+    private float targetBright = 0.12f;
     private int currentVolStep = 1;
     private int maxVol = 7;
 
@@ -43,16 +55,33 @@ public class AlarmRingActivity extends Activity {
     private int snoozeMin = 9;
     private boolean isTestAlarm = false;
     private TextView timeTv, labelTv, rtTv;
-    private Button snoozeBtn;
+    private Button snoozeBtn, stopBtn;
+    private LinearLayout contentBox;
+    private HaloView haloView;
+    private boolean dismissing = false;
+
+    private final Runnable brightnessLerp = new Runnable() {
+        @Override public void run() {
+            if (dismissing) return;
+            float diff = targetBright - currentBright;
+            if (Math.abs(diff) > 0.002f) {
+                currentBright += diff * 0.08f;
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = Math.max(0.04f, Math.min(1.0f, currentBright));
+                getWindow().setAttributes(lp);
+            }
+            if (haloView != null) {
+                haloView.sunriseFrac = Math.min(1f, Math.max(0.08f, currentBright));
+                haloView.invalidate();
+            }
+            handler.postDelayed(this, 32L);
+        }
+    };
 
     private final Runnable sunriseStep = new Runnable() {
         @Override
         public void run() {
-            WindowManager.LayoutParams lp = getWindow().getAttributes();
-            currentBright = Math.min(1.0f, currentBright + 0.06f);
-            lp.screenBrightness = currentBright;
-            getWindow().setAttributes(lp);
-
+            targetBright = Math.min(1.0f, targetBright + 0.08f);
             AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
             if (am != null && currentVolStep < maxVol) {
                 currentVolStep++;
@@ -61,6 +90,63 @@ public class AlarmRingActivity extends Activity {
             handler.postDelayed(this, 1800L);
         }
     };
+
+    private static class HaloView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final long startUp = SystemClock.uptimeMillis();
+        private RadialGradient g1;
+        private int lastW = 0, lastH = 0;
+        public float sunriseFrac = 0.25f;
+
+        HaloView(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w != lastW || h != lastH) {
+                lastW = w;
+                lastH = h;
+                g1 = new RadialGradient(
+                        w * 0.5f, h * 0.52f, Math.max(w, h) * 0.55f,
+                        new int[]{0x99FBBF24, 0x55EA580C, 0x000A0F1C},
+                        new float[]{0f, 0.45f, 1f},
+                        Shader.TileMode.CLAMP
+                );
+                p.setShader(g1);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            c.drawColor(0xFF070A12);
+            double phase = (SystemClock.uptimeMillis() - startUp) / 2200.0;
+            float breath = 0.5f + 0.5f * (float) Math.sin(phase * Math.PI * 2.0);
+            float scale = 0.90f + 0.14f * breath + sunriseFrac * 0.20f;
+            int alpha = Math.round(Math.min(255, (70 + 95 * breath) * (0.45f + 0.65f * sunriseFrac)));
+            p.setAlpha(alpha);
+            c.save();
+            c.scale(scale, scale, w * 0.5f, h * 0.52f);
+            c.drawRect(0, 0, w, h, p);
+            c.restore();
+
+            // Two calm expanding ripple rings around the alarm clock
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            for (int i = 0; i < 2; i++) {
+                float rt = (float) (((SystemClock.uptimeMillis() - startUp + i * 1100L) % 2200L) / 2200.0);
+                float r = h * (0.20f + rt * 0.42f);
+                p.setStrokeWidth(2.5f * (1f - rt) + 0.8f);
+                p.setColor(Color.argb(Math.round((1f - rt) * 85), 251, 191, 36));
+                c.drawCircle(w * 0.5f, h * 0.44f, r, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(g1);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,11 +160,15 @@ public class AlarmRingActivity extends Activity {
 
         parseIntent(getIntent());
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xFF0A0F1C);
-        root.setPadding(48, 28, 48, 28);
+        FrameLayout frame = new FrameLayout(this);
+        haloView = new HaloView(this);
+        frame.addView(haloView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        contentBox = new LinearLayout(this);
+        contentBox.setOrientation(LinearLayout.VERTICAL);
+        contentBox.setGravity(Gravity.CENTER);
+        contentBox.setPadding(48, 28, 48, 28);
 
         timeTv = new TextView(this);
         timeTv.setText(new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date()));
@@ -86,7 +176,7 @@ public class AlarmRingActivity extends Activity {
         timeTv.setTextColor(Color.WHITE);
         timeTv.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
         timeTv.setGravity(Gravity.CENTER);
-        root.addView(timeTv);
+        contentBox.addView(timeTv);
 
         labelTv = new TextView(this);
         labelTv.setText(alarmLabel);
@@ -94,15 +184,15 @@ public class AlarmRingActivity extends Activity {
         labelTv.setTextColor(0xFFFBBF24);
         labelTv.setGravity(Gravity.CENTER);
         labelTv.setPadding(0, 0, 0, 6);
-        root.addView(labelTv);
+        contentBox.addView(labelTv);
 
         rtTv = new TextView(this);
         rtTv.setText("Мелодия: " + Prefs.getRingtoneDisplayName(this, ringtoneId));
         rtTv.setTextSize(15f);
-        rtTv.setTextColor(0xFF94A3B8);
+        rtTv.setTextColor(0xFFCBD5E1);
         rtTv.setGravity(Gravity.CENTER);
         rtTv.setPadding(0, 0, 0, 32);
-        root.addView(rtTv);
+        contentBox.addView(rtTv);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -114,10 +204,11 @@ public class AlarmRingActivity extends Activity {
         snoozeBtn.setTextColor(Color.WHITE);
         snoozeBtn.setAllCaps(false);
         GradientDrawable sbBg = new GradientDrawable();
-        sbBg.setColor(0xFF1E293B);
-        sbBg.setCornerRadius(28f);
+        sbBg.setColor(0xCC1E293B);
+        sbBg.setStroke(2, 0x44FFFFFF);
+        sbBg.setCornerRadius(999f);
         snoozeBtn.setBackground(sbBg);
-        snoozeBtn.setPadding(40, 22, 40, 22);
+        snoozeBtn.setPadding(40, 20, 40, 20);
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp1.rightMargin = 24;
@@ -125,38 +216,70 @@ public class AlarmRingActivity extends Activity {
             @Override
             public void onClick(View v) {
                 AlarmHelper.scheduleSnooze(AlarmRingActivity.this, alarmLabel, ringtoneId, sunrise, vibrate, snoozeMin);
-                stopAlarm();
-                finish();
+                ClockLogger.log(AlarmRingActivity.this, "alarm", "info", "Будильник отложен",
+                        alarmLabel + " (+" + snoozeMin + " мин)");
+                smoothDismiss();
             }
         });
         btns.addView(snoozeBtn, lp1);
 
-        Button stopBtn = new Button(this);
+        stopBtn = new Button(this);
         stopBtn.setText("Выключить");
         stopBtn.setTextSize(20f);
         stopBtn.setTextColor(0xFF0A0F1C);
         stopBtn.setAllCaps(false);
         GradientDrawable stBg = new GradientDrawable();
         stBg.setColor(0xFFFBBF24);
-        stBg.setCornerRadius(28f);
+        stBg.setCornerRadius(999f);
         stopBtn.setBackground(stBg);
-        stopBtn.setPadding(52, 22, 52, 22);
+        stopBtn.setPadding(52, 20, 52, 20);
         stopBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (!isTestAlarm) {
                     AlarmHelper.cancelSnooze(AlarmRingActivity.this);
                 }
-                stopAlarm();
-                finish();
+                ClockLogger.log(AlarmRingActivity.this, "alarm", "ok",
+                        isTestAlarm ? "Тест звонка завершён" : "Будильник выключен", alarmLabel);
+                smoothDismiss();
             }
         });
         btns.addView(stopBtn);
-        root.addView(btns);
-        setContentView(root);
+        contentBox.addView(btns);
+        frame.addView(contentBox, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
+
+        // Smooth entrance animation (never scale(0))
+        contentBox.setAlpha(0f);
+        contentBox.setScaleX(0.94f);
+        contentBox.setScaleY(0.94f);
+        contentBox.setTranslationY(24f);
+        contentBox.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(420L)
+                .setInterpolator(new DecelerateInterpolator(2.0f))
+                .start();
 
         sRinging = true;
         startRingingNow();
+    }
+
+    private void smoothDismiss() {
+        if (dismissing) return;
+        dismissing = true;
+        stopAlarm();
+        if (contentBox != null) {
+            contentBox.animate()
+                    .alpha(0f).scaleX(0.96f).scaleY(0.96f)
+                    .setDuration(220L)
+                    .withEndAction(new Runnable() {
+                        @Override public void run() { finish(); }
+                    })
+                    .start();
+        } else {
+            finish();
+        }
     }
 
     private void parseIntent(Intent in) {
@@ -179,8 +302,13 @@ public class AlarmRingActivity extends Activity {
     }
 
     private void startRingingNow() {
-        currentBright = 0.08f;
+        dismissing = false;
+        currentBright = sunrise ? 0.08f : 0.72f;
+        targetBright = sunrise ? 0.14f : 0.85f;
+        handler.post(brightnessLerp);
         startAlarmSound(sunrise);
+        ClockLogger.log(this, "alarm", "info",
+                isTestAlarm ? "Звенит тест" : "Сработал будильник", alarmLabel);
         if (vibrate) {
             vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (vibrator != null) {
@@ -221,7 +349,6 @@ public class AlarmRingActivity extends Activity {
             File custom = SiteSync.findLocalRingtoneFile(this, ringtoneId);
             player = new MediaPlayer();
             if (custom != null && custom.exists() && custom.length() > 128) {
-                // Pass FileDescriptor over Binder so Android 4.4 mediaserver can read app-private files
                 FileInputStream fis = new FileInputStream(custom);
                 try {
                     player.setDataSource(fis.getFD());
@@ -239,7 +366,6 @@ public class AlarmRingActivity extends Activity {
             player.prepare();
             player.start();
         } catch (Exception e) {
-            // Fallback to default system alarm if custom audio failed to decode on API 19
             try {
                 if (player != null) {
                     try { player.release(); } catch (Exception ignored) {}

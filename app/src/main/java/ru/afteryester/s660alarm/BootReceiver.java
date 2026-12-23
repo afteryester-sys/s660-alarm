@@ -12,20 +12,34 @@ public class BootReceiver extends BroadcastReceiver {
         String action = intent != null ? intent.getAction() : "";
         boolean isReplaced = Intent.ACTION_MY_PACKAGE_REPLACED.equals(action);
         boolean isRetry = ACTION_ENSURE_STARTED.equals(action);
+        boolean isBoot = Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || (action != null && action.contains("QUICKBOOT_POWERON"));
+        boolean isUnlock = Intent.ACTION_USER_PRESENT.equals(action);
         boolean autoStart = Prefs.get(context).getBoolean(Prefs.KEY_AUTO_START_BOOT, true);
 
         AlarmHelper.scheduleAlarm(context);
         AlarmHelper.scheduleOtaCheck(context);
+        AlarmHelper.scheduleWatchdog(context);
 
-        if (isReplaced || autoStart) {
+        if (isBoot) {
+            ClockLogger.log(context, "boot", "ok", "Телефон загружен", "Запуск S660 Clock после перезагрузки");
+        } else if (isReplaced) {
+            ClockLogger.log(context, "ota", "ok", "Приложение обновлено",
+                    "Версия v" + OtaUpdater.getLocalVersionName(context));
+        }
+
+        if (isReplaced || (autoStart && (isBoot || isRetry || isUnlock))) {
             boolean anyFg = MainActivity.isInForeground()
                     || SettingsActivity.isInForeground()
                     || AlarmRingActivity.isRinging();
             if (isReplaced || !anyFg) {
                 launchMain(context);
+                if (isRetry && !anyFg) {
+                    ClockLogger.log(context, "boot", "warn", "Автовосстановление часов",
+                            "Процесс перезапущен сторожевым таймером");
+                }
             }
-            // Vendor launchers on MTK Android 4.4 sometimes steal focus shortly after boot
-            if (!isRetry) {
+            if (!isRetry && !isUnlock) {
                 AlarmHelper.scheduleBootRetry(context, 7000L);
             }
         }

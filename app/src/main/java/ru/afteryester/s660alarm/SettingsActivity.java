@@ -55,11 +55,12 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 4-tab Pill-Slider Control Menu for Lenovo S660 (960x540, API 19):
- *   0: Главная      — telemetry tiles, night mode, brightness, accent, quick actions
- *   1: Циферблаты   — 12 live watchfaces store + colon mode + widgets
+ * 5-tab Pill-Slider Control Menu for Lenovo S660 (960x540, API 19):
+ *   0: Главная      — telemetry tiles, night mode, brightness, sleep/lock, reconnect
+ *   1: Циферблаты   — sub-tabs: Стили (12, Day/Night preview) | Виджеты (10) | Будильники
  *   2: Будильники   — Apple-style alarms list, repeat schedule, labels, custom ringtones
- *   3: Настройки    — site pairing, auto-start on boot, auto-check/auto-update OTA, tests
+ *   3: Настройки    — pairing, auto-brightness, schedules, sound wake, boot, OTA
+ *   4: Логи         — clean status-coded event log with filters & offline sync
  */
 public class SettingsActivity extends Activity {
     public static final String EXTRA_INITIAL_TAB = "initial_tab";
@@ -77,7 +78,12 @@ public class SettingsActivity extends Activity {
     }
 
     private int activeTab = 0;
+    private int facesSubTab = 0; // 0: Стили | 1: Виджеты | 2: Будильники
+    private boolean previewNightFaces = false;
+    private String logFilter = "all"; // all | ok | warn | error
     private String selectedCat = "ALL";
+    private final SoundWakeDetector testSoundWake = new SoundWakeDetector();
+    private TextView soundTestTv;
     private LinearLayout tabButtonsHost;
     private LinearLayout contentHost;
     private ScrollView contentScroll;
@@ -179,6 +185,18 @@ public class SettingsActivity extends Activity {
                                                 });
                                             }
                                         });
+                                    } else if ("screen_off".equals(type)) {
+                                        Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, true).commit();
+                                        Prefs.markConfigDirty(SettingsActivity.this);
+                                        runOnUiThread(new Runnable() { @Override public void run() { finish(); } });
+                                    } else if ("screen_on".equals(type) || "unlock".equals(type)) {
+                                        Prefs.get(SettingsActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
+                                        Prefs.markConfigDirty(SettingsActivity.this);
+                                        PowerHelper.hardwareWakeAndUnlock(SettingsActivity.this);
+                                    } else if ("lock".equals(type)) {
+                                        PowerHelper.hardwareLockScreen(SettingsActivity.this);
+                                    } else if ("reconnect".equals(type)) {
+                                        SiteSync.forceResetAndReconnect(getApplicationContext());
                                     }
                                 }
                             }
@@ -195,7 +213,7 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        activeTab = Math.max(0, Math.min(3, getIntent().getIntExtra(EXTRA_INITIAL_TAB, 0)));
+        activeTab = Math.max(0, Math.min(4, getIntent().getIntExtra(EXTRA_INITIAL_TAB, 0)));
         OtaUpdater.sanitizeStaleStatus(this);
 
         LinearLayout root = new LinearLayout(this);
@@ -260,7 +278,7 @@ public class SettingsActivity extends Activity {
                     float dx = ev.getX() - swipeDownX;
                     float dy = ev.getY() - swipeDownY;
                     if (Math.abs(dx) > 150f && Math.abs(dx) > Math.abs(dy) * 2.5f) {
-                        int next = dx < 0 ? Math.min(3, activeTab + 1) : Math.max(0, activeTab - 1);
+                        int next = dx < 0 ? Math.min(4, activeTab + 1) : Math.max(0, activeTab - 1);
                         if (next != activeTab) {
                             activeTab = next;
                             renderCurrentTab();
@@ -307,8 +325,10 @@ public class SettingsActivity extends Activity {
                 "Главная",
                 "Циферблаты · " + Prefs.getEnabledFaces(this).size(),
                 alarmCount > 0 ? "Будильники · " + alarmCount : "Будильники",
-                hasUpd ? "Настройки · UPD" : "Настройки · OK"
+                hasUpd ? "Настройки · UPD" : "Настройки",
+                "Логи"
         };
+        int[] iconTypes = new int[] { 0, 1, 2, 3, 5 };
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             boolean act = (i == activeTab);
@@ -319,13 +339,13 @@ public class SettingsActivity extends Activity {
             tbg.setColor(act ? 0xFFF8FAFC : 0x00000000);
             tbg.setCornerRadius(999f);
             tab.setBackground(tbg);
-            tab.setPadding(14, 9, 15, 9);
+            tab.setPadding(12, 9, 13, 9);
             tab.setMinimumHeight(38);
             tab.setClickable(true);
             tab.setFocusable(true);
 
             int iconCol = act ? 0xFF2563EB : 0xFF94A3B8;
-            tab.addView(new TabIconView(this, i, iconCol), new LinearLayout.LayoutParams(dp(15), dp(15)));
+            tab.addView(new TabIconView(this, iconTypes[i], iconCol), new LinearLayout.LayoutParams(dp(15), dp(15)));
 
             TextView tv = labelTv(labels[i], 13f, act ? 0xFF0F172A : 0xFF94A3B8);
             tv.setTypeface(Typeface.create("sans-serif", act ? Typeface.BOLD : Typeface.NORMAL));
@@ -356,7 +376,8 @@ public class SettingsActivity extends Activity {
         if (activeTab == 0) buildHomeTab();
         else if (activeTab == 1) buildFacesTab();
         else if (activeTab == 2) buildAlarmsTab();
-        else buildSettingsTab();
+        else if (activeTab == 3) buildSettingsTab();
+        else buildLogsTab();
     }
 
     // ==================== TAB 0: ГЛАВНАЯ ====================
@@ -474,57 +495,103 @@ public class SettingsActivity extends Activity {
         });
         btnRow.addView(testBtn, rowBtnLp(0));
         actionsCard.addView(btnRow);
+
+        // Screen power & reconnect row
+        LinearLayout pwrRow = new LinearLayout(this);
+        pwrRow.setOrientation(LinearLayout.HORIZONTAL);
+        pwrRow.setPadding(0, 8, 0, 0);
+
+        Button sleepBtn = pillBtn("Выкл. экран", 0xFF1E293B, 0xFFFCA5A5, 12.5f);
+        sleepBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                prefs.edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, true).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+                ClockLogger.log(SettingsActivity.this, "screen", "info", "Экран выключен", "Вручную с телефона");
+                finish();
+            }
+        });
+        pwrRow.addView(sleepBtn, rowBtnLp(6));
+
+        Button lockBtn = pillBtn("Блокировать", 0xFF1E293B, 0xFFE2E8F0, 12.5f);
+        lockBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                PowerHelper.hardwareLockScreen(SettingsActivity.this);
+                toast("Блокирую экран...");
+            }
+        });
+        pwrRow.addView(lockBtn, rowBtnLp(6));
+
+        Button recBtn = pillBtn("Переподкл.", 0xFF0EA5E9, 0xFF05131E, 12.5f);
+        recBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SiteSync.forceResetAndReconnect(SettingsActivity.this);
+                toast("Переподключение запущено");
+            }
+        });
+        pwrRow.addView(recBtn, rowBtnLp(0));
+        actionsCard.addView(pwrRow);
         contentHost.addView(actionsCard, cardLp());
     }
 
-    // ==================== TAB 1: ЦИФЕРБЛАТЫ, ВИДЖЕТЫ И КАСТОМ ====================
+    // ==================== TAB 1: ЦИФЕРБЛАТЫ (3 ПОДВКЛАДКИ: СТИЛИ / ВИДЖЕТЫ / БУДИЛЬНИКИ) ====================
     private void buildFacesTab() {
         final SharedPreferences prefs = Prefs.get(this);
 
-        // Widgets & customization card
-        LinearLayout wCard = makeCard();
-        wCard.addView(cardTitle("Виджеты и кастомизация"));
-        wCard.addView(sectionSub("Мигание точек"));
-        wCard.addView(buildColonModeRow(prefs));
+        // Sub-tab pill bar inside Циферблаты
+        LinearLayout subRow = new LinearLayout(this);
+        subRow.setOrientation(LinearLayout.HORIZONTAL);
+        subRow.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable subBg = new GradientDrawable();
+        subBg.setColor(0xFF151C2B);
+        subBg.setCornerRadius(999f);
+        subBg.setStroke(1, 0xFF28344B);
+        subRow.setBackground(subBg);
+        subRow.setPadding(4, 4, 4, 4);
+        String[] subNames = new String[] { "Стили (12)", "Виджеты (10)", "Будильники" };
+        for (int i = 0; i < subNames.length; i++) {
+            final int sIdx = i;
+            boolean act = (facesSubTab == i);
+            Button sb = pillBtn(subNames[i], act ? 0xFF2563EB : 0x00000000, act ? 0xFFFFFFFF : 0xFF94A3B8, 12.5f);
+            sb.setPadding(16, 8, 16, 8);
+            sb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    facesSubTab = sIdx;
+                    renderCurrentTab();
+                }
+            });
+            subRow.addView(sb, rowBtnLp(i < 2 ? 4 : 0));
+        }
+        contentHost.addView(subRow, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout wg1 = new LinearLayout(this);
-        wg1.setOrientation(LinearLayout.HORIZONTAL);
-        wg1.addView(prefCheck(prefs, "Секунды", Prefs.KEY_SHOW_SECONDS, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg1.addView(prefCheck(prefs, "Батарея", Prefs.KEY_W_BATTERY, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg1.addView(prefCheck(prefs, "ОЗУ", Prefs.KEY_W_RAM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wCard.addView(wg1);
+        if (facesSubTab == 1) {
+            buildWidgetsSubTab(prefs);
+            return;
+        } else if (facesSubTab == 2) {
+            buildQuickAlarmsSubTab();
+            return;
+        }
 
-        LinearLayout wg2 = new LinearLayout(this);
-        wg2.setOrientation(LinearLayout.HORIZONTAL);
-        wg2.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg2.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg2.addView(prefCheck(prefs, "Свет (Lux)", Prefs.KEY_W_LIGHT, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wCard.addView(wg2);
+        // Sub-tab 0: Стили (12) + Day/Night preview switcher
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, 10, 0, 8);
 
-        LinearLayout wg3 = new LinearLayout(this);
-        wg3.setOrientation(LinearLayout.HORIZONTAL);
-        wg3.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        wg3.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 2f));
-        wCard.addView(wg3);
-
-        wCard.addView(sectionSub("Цвет акцента"));
-        wCard.addView(buildAccentRow(prefs));
-        contentHost.addView(wCard, cardLp());
-
-        // Category chips
+        HorizontalScrollView catScroll = new HorizontalScrollView(this);
+        catScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.setPadding(0, 10, 0, 8);
         String[] cats = new String[]{"ALL", "Apple", "Google", "Минимал", "Ретро", "HUD"};
         String[] labels = new String[]{"Все", "Apple", "Google", "Минимал", "Ретро", "HUD"};
         for (int i = 0; i < cats.length; i++) {
             final String cat = cats[i];
             boolean act = cat.equals(selectedCat);
-            Button cb = pillBtn(labels[i], act ? 0xFFF8FAFC : 0xFF161D2C, act ? 0xFF0A0E17 : 0xFF94A3B8, 12.5f);
-            cb.setPadding(14, 7, 14, 7);
+            Button cb = pillBtn(labels[i], act ? 0xFFF8FAFC : 0xFF161D2C, act ? 0xFF0A0E17 : 0xFF94A3B8, 12f);
+            cb.setPadding(12, 7, 12, 7);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = 7;
+            lp.rightMargin = 6;
             cb.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     selectedCat = cat;
@@ -533,7 +600,24 @@ public class SettingsActivity extends Activity {
             });
             chips.addView(cb, lp);
         }
-        contentHost.addView(chips);
+        catScroll.addView(chips);
+        bar.addView(catScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button nightPrevBtn = pillBtn(previewNightFaces ? "Ночь" : "День",
+                previewNightFaces ? 0xFF7F1D1D : 0xFF1E293B,
+                previewNightFaces ? 0xFFFECACA : 0xFFFDE68A, 12f);
+        nightPrevBtn.setPadding(14, 7, 14, 7);
+        nightPrevBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                previewNightFaces = !previewNightFaces;
+                renderCurrentTab();
+            }
+        });
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        nlp.leftMargin = 8;
+        bar.addView(nightPrevBtn, nlp);
+        contentHost.addView(bar);
 
         // 3-column live watchface grid
         final int activeFace = prefs.getInt(Prefs.KEY_FACE, 0);
@@ -566,6 +650,7 @@ public class SettingsActivity extends Activity {
             ClockCanvasView thumb = new ClockCanvasView(this);
             thumb.isStoreThumb = true;
             thumb.forcedFaceId = id;
+            thumb.forcedNightPreview = previewNightFaces;
             card.addView(thumb, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 118));
 
             TextView name = labelTv(Prefs.FACE_NAMES[id], 13f, 0xFFF1F5F9);
@@ -578,13 +663,14 @@ public class SettingsActivity extends Activity {
                     isActive ? 0xFFF8FAFC : 0xFF2563EB, isActive ? 0xFF0A0E17 : 0xFFFFFFFF, 12f);
             applyBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    prefs.edit().putInt(Prefs.KEY_FACE, id).putBoolean(Prefs.KEY_NIGHT_MODE, false).commit();
+                    prefs.edit().putInt(Prefs.KEY_FACE, id).putBoolean(Prefs.KEY_NIGHT_MODE, previewNightFaces).commit();
                     List<Integer> cur = Prefs.getEnabledFaces(SettingsActivity.this);
                     if (!cur.contains(id)) {
                         cur.add(id);
                         Prefs.setEnabledFaces(SettingsActivity.this, cur);
                     }
                     Prefs.markConfigDirty(SettingsActivity.this);
+                    ClockLogger.log(SettingsActivity.this, "config", "ok", "Сменён циферблат", Prefs.FACE_NAMES[id]);
                     toast("Установлен: " + Prefs.FACE_NAMES[id]);
                     finish();
                 }
@@ -627,6 +713,114 @@ public class SettingsActivity extends Activity {
             row.addView(spacer, slp);
             col++;
         }
+    }
+
+    private void buildWidgetsSubTab(final SharedPreferences prefs) {
+        LinearLayout wCard = makeCard();
+        wCard.addView(cardTitle("Виджеты на циферблатах"));
+        wCard.addView(sectionSub("Мигание точек"));
+        wCard.addView(buildColonModeRow(prefs));
+
+        LinearLayout wg1 = new LinearLayout(this);
+        wg1.setOrientation(LinearLayout.HORIZONTAL);
+        wg1.addView(prefCheck(prefs, "Секунды", Prefs.KEY_SHOW_SECONDS, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg1.addView(prefCheck(prefs, "Батарея", Prefs.KEY_W_BATTERY, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg1.addView(prefCheck(prefs, "ОЗУ", Prefs.KEY_W_RAM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wCard.addView(wg1);
+
+        LinearLayout wg2 = new LinearLayout(this);
+        wg2.setOrientation(LinearLayout.HORIZONTAL);
+        wg2.addView(prefCheck(prefs, "Wi-Fi", Prefs.KEY_W_WIFI, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg2.addView(prefCheck(prefs, "Будильник", Prefs.KEY_W_ALARM, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg2.addView(prefCheck(prefs, "Свет (Lux)", Prefs.KEY_W_LIGHT, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wCard.addView(wg2);
+
+        LinearLayout wg3 = new LinearLayout(this);
+        wg3.setOrientation(LinearLayout.HORIZONTAL);
+        wg3.addView(prefCheck(prefs, "OTA / Версия", Prefs.KEY_W_OTA, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg3.addView(prefCheck(prefs, "Темп. (°C)", Prefs.KEY_W_TEMP, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg3.addView(prefCheck(prefs, "Прогресс дня", Prefs.KEY_W_DAYPROG, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wCard.addView(wg3);
+
+        LinearLayout wg4 = new LinearLayout(this);
+        wg4.setOrientation(LinearLayout.HORIZONTAL);
+        wg4.addView(prefCheck(prefs, "Аптайм", Prefs.KEY_W_UPTIME, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg4.addView(prefCheck(prefs, "Статус Ночи", Prefs.KEY_W_NIGHT, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wg4.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        wCard.addView(wg4);
+
+        wCard.addView(sectionSub("Цвет акцента"));
+        wCard.addView(buildAccentRow(prefs));
+        contentHost.addView(wCard, cardLp());
+    }
+
+    private void buildQuickAlarmsSubTab() {
+        final List<AlarmItem> alarms = Prefs.getAlarms(this);
+        LinearLayout card = makeCard();
+        LinearLayout hr = new LinearLayout(this);
+        hr.setOrientation(LinearLayout.HORIZONTAL);
+        hr.setGravity(Gravity.CENTER_VERTICAL);
+        hr.addView(cardTitle("Будильники на циферблатах"), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button addBtn = pillBtn("+ Добавить", 0xFF2563EB, 0xFFFFFFFF, 12.5f);
+        addBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showAlarmEditorDialog(null); }
+        });
+        hr.addView(addBtn);
+        card.addView(hr);
+
+        card.addView(labelTv("Ближайший: " + AlarmHelper.getCountdownText(this), 13f, 0xFF93C5FD));
+        if (alarms.isEmpty()) {
+            card.addView(labelTv("Будильников нет — добавьте первый.", 13.5f, 0xFF94A3B8));
+        } else {
+            for (final AlarmItem a : alarms) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(a.enabled ? 0xFF192234 : 0xFF111622);
+                bg.setCornerRadius(14f);
+                bg.setStroke(1, a.enabled ? 0xFF334466 : 0xFF1E293B);
+                row.setBackground(bg);
+                row.setPadding(14, 9, 12, 9);
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                info.addView(labelTv(a.getTimeString() + "  ·  " + a.label, 18f, a.enabled ? 0xFFF8FAFC : 0xFF64748B));
+                info.addView(labelTv(a.getDaysSummary() + " · " + Prefs.getRingtoneDisplayName(this, a.ringtoneId), 12f, 0xFF94A3B8));
+                info.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { showAlarmEditorDialog(a); }
+                });
+                row.addView(info, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                Switch sw = new Switch(this);
+                sw.setChecked(a.enabled);
+                sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                        a.enabled = on;
+                        Prefs.setAlarmsInternal(SettingsActivity.this, alarms);
+                        AlarmHelper.scheduleAlarm(SettingsActivity.this);
+                        Prefs.markConfigDirty(SettingsActivity.this);
+                        ClockLogger.log(SettingsActivity.this, "alarm", "info",
+                                on ? "Будильник включён" : "Будильник выключен", a.getTimeString() + " " + a.label);
+                        handler.postDelayed(new Runnable() {
+                            @Override public void run() { if (sActive == SettingsActivity.this) renderCurrentTab(); }
+                        }, 180L);
+                    }
+                });
+                row.addView(sw);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = 8;
+                card.addView(row, rlp);
+            }
+        }
+        Button fullBtn = pillBtn("Открыть все настройки будильников и рингтоны", 0xFF1E293B, 0xFFE2E8F0, 12.5f);
+        fullBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { activeTab = 2; renderCurrentTab(); }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = 12;
+        card.addView(fullBtn, flp);
+        contentHost.addView(card, cardLp());
     }
 
     // ==================== TAB 2: БУДИЛЬНИКИ И СВОИ ЗВОНКИ ====================
@@ -995,6 +1189,179 @@ public class SettingsActivity extends Activity {
         pairCard.addView(pairBtn, pblp);
         contentHost.addView(pairCard, cardLp());
 
+        // Smart Display, Auto-Brightness, Schedules & Sound Wake card
+        LinearLayout smartCard = makeCard();
+        smartCard.addView(cardTitle("Умный экран, ночь и звук"));
+
+        final Switch connOvSw = makeSwitch("Иконка потери Wi-Fi / связи поверх часов", prefs.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true));
+        connOvSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(connOvSw);
+
+        final Switch autoBrSw = makeSwitch("Автояркость по датчику освещённости", prefs.getBoolean(Prefs.KEY_AUTO_BRIGHTNESS, false));
+        autoBrSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_AUTO_BRIGHTNESS, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(autoBrSw);
+
+        final Switch autoDarkSw = makeSwitch("Плавный ночной режим в полной темноте", prefs.getBoolean(Prefs.KEY_AUTO_NIGHT_DARK, false));
+        autoDarkSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_AUTO_NIGHT_DARK, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(autoDarkSw);
+
+        final TextView luxThrLbl = labelTv("Порог темноты: " + prefs.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3) + " lx", 13f, 0xFFCBD5E1);
+        smartCard.addView(luxThrLbl);
+        SeekBar luxSb = new SeekBar(this);
+        luxSb.setMax(40);
+        luxSb.setProgress(Math.max(0, Math.min(40, prefs.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3))));
+        luxSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int prog, boolean fromUser) {
+                luxThrLbl.setText("Порог темноты: " + prog + " lx");
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { suppressTabSwipe = true; }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                suppressTabSwipe = false;
+                prefs.edit().putInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, s.getProgress()).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(luxSb);
+
+        // Night mode schedule
+        final Switch nightSchedSw = makeSwitch("Ночной режим по расписанию", prefs.getBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, false));
+        nightSchedSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(nightSchedSw);
+        smartCard.addView(buildWindowRow(prefs, Prefs.KEY_NIGHT_START, "23:00", Prefs.KEY_NIGHT_END, "07:00", "Ночь"));
+
+        // Screen off schedule
+        final Switch offSchedSw = makeSwitch("Выключать экран по расписанию", prefs.getBoolean(Prefs.KEY_SCREEN_OFF_SCHEDULE_ENABLED, false));
+        offSchedSw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_SCREEN_OFF_SCHEDULE_ENABLED, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(offSchedSw);
+        smartCard.addView(buildWindowRow(prefs, Prefs.KEY_SCREEN_OFF_START, "01:00", Prefs.KEY_SCREEN_OFF_END, "06:30", "Сон"));
+
+        // Sound wake section
+        smartCard.addView(sectionSub("Пробуждение экрана по звуку (щелчок / хлопок)"));
+        final Switch swWake = makeSwitch("Зажигать экран по звуку во сне", prefs.getBoolean(Prefs.KEY_SOUND_WAKE_ENABLED, false));
+        swWake.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(CompoundButton b, boolean on) {
+                prefs.edit().putBoolean(Prefs.KEY_SOUND_WAKE_ENABLED, on).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(swWake);
+
+        LinearLayout wakeModeRow = new LinearLayout(this);
+        wakeModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        String curWakeMode = Prefs.getSoundWakeMode(this);
+        String[][] wModes = new String[][] {
+                {"snap", "Щелчок"},
+                {"clap", "2 хлопка"},
+                {"any", "Любой громкий"}
+        };
+        for (int i = 0; i < wModes.length; i++) {
+            final String wm = wModes[i][0];
+            boolean act = wm.equals(curWakeMode);
+            Button mb = pillBtn(wModes[i][1], act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 12f);
+            mb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    prefs.edit().putString(Prefs.KEY_SOUND_WAKE_MODE, wm).commit();
+                    Prefs.markConfigDirty(SettingsActivity.this);
+                    renderCurrentTab();
+                }
+            });
+            wakeModeRow.addView(mb, rowBtnLp(i < 2 ? 6 : 0));
+        }
+        smartCard.addView(wakeModeRow);
+
+        final TextView sensLbl = labelTv("Чувствительность звука: " + prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65) + "%", 13f, 0xFFCBD5E1);
+        sensLbl.setPadding(0, 8, 0, 2);
+        smartCard.addView(sensLbl);
+        SeekBar sensSb = new SeekBar(this);
+        sensSb.setMax(99);
+        sensSb.setProgress(Math.max(0, Math.min(99, prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65) - 1)));
+        sensSb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int prog, boolean fromUser) {
+                sensLbl.setText("Чувствительность звука: " + (prog + 1) + "%");
+                testSoundWake.updateParams(Prefs.getSoundWakeMode(SettingsActivity.this), prog + 1, true);
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { suppressTabSwipe = true; }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                suppressTabSwipe = false;
+                prefs.edit().putInt(Prefs.KEY_SOUND_WAKE_SENS, s.getProgress() + 1).commit();
+                Prefs.markConfigDirty(SettingsActivity.this);
+            }
+        });
+        smartCard.addView(sensSb);
+
+        LinearLayout testWakeRow = new LinearLayout(this);
+        testWakeRow.setOrientation(LinearLayout.HORIZONTAL);
+        testWakeRow.setGravity(Gravity.CENTER_VERTICAL);
+        testWakeRow.setPadding(0, 8, 0, 0);
+        final Button testWakeBtn = pillBtn(testSoundWake.isRunning() ? "Стоп тест" : "Тест микрофона", 0xFF0EA5E9, 0xFF05131E, 12.5f);
+        soundTestTv = labelTv("Нажмите тест и щёлкните пальцами", 12.5f, 0xFF94A3B8);
+        testWakeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (testSoundWake.isRunning()) {
+                    testSoundWake.stop();
+                    testWakeBtn.setText("Тест микрофона");
+                    if (soundTestTv != null) soundTestTv.setText("Остановлено");
+                } else {
+                    testSoundWake.updateParams(Prefs.getSoundWakeMode(SettingsActivity.this),
+                            prefs.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65), true);
+                    testWakeBtn.setText("Стоп тест");
+                    testSoundWake.start(SettingsActivity.this, new SoundWakeDetector.Listener() {
+                        @Override public void onTriggered(final String mode, final int peak) {
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() {
+                                    if (soundTestTv != null) {
+                                        soundTestTv.setTextColor(0xFF34D399);
+                                        soundTestTv.setText("СРАБОТАЛО! (" + mode + ", пик " + peak + "%)");
+                                    }
+                                }
+                            });
+                        }
+                        @Override public void onLevelSample(final int pct, final float crest) {
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() {
+                                    if (soundTestTv != null && !soundTestTv.getText().toString().startsWith("СРАБОТАЛО")) {
+                                        soundTestTv.setTextColor(0xFF93C5FD);
+                                        soundTestTv.setText("Пик: " + pct + "% · резкость: " + String.format("%.1f", crest));
+                                    }
+                                }
+                            });
+                        }
+                    });
+                }
+            }
+        });
+        testWakeRow.addView(testWakeBtn);
+        LinearLayout.LayoutParams stlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        stlp.leftMargin = 10;
+        testWakeRow.addView(soundTestTv, stlp);
+        smartCard.addView(testWakeRow);
+        contentHost.addView(smartCard, cardLp());
+
         // Auto-start & OTA card
         LinearLayout otaCard = makeCard();
         otaCard.addView(cardTitle("Автозапуск и обновления (GitHub TLS 1.3)"));
@@ -1094,9 +1461,139 @@ public class SettingsActivity extends Activity {
                 catch (Exception e) { toast("Системные настройки недоступны"); }
             }
         });
-        sysRow.addView(wifiBtn, rowBtnLp(0));
+        sysRow.addView(wifiBtn, rowBtnLp(6));
+
+        Button recBtn = pillBtn("Переподкл. связь", 0xFF0EA5E9, 0xFF05131E, 13f);
+        recBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                SiteSync.forceResetAndReconnect(SettingsActivity.this);
+                toast("Переподключение запущено");
+            }
+        });
+        sysRow.addView(recBtn, rowBtnLp(0));
         sysCard.addView(sysRow);
         contentHost.addView(sysCard, cardLp());
+    }
+
+    private View buildWindowRow(final SharedPreferences prefs, final String startKey, final String startDef,
+                                final String endKey, final String endDef, final String label) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, 2, 0, 8);
+        String sVal = prefs.getString(startKey, startDef);
+        String eVal = prefs.getString(endKey, endDef);
+        final Button sBtn = pillBtn(label + " с " + sVal, 0xFF1E293B, 0xFFE2E8F0, 12f);
+        final Button eBtn = pillBtn("до " + eVal, 0xFF1E293B, 0xFFE2E8F0, 12f);
+        sBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int min = PowerHelper.parseTimeToMinutes(prefs.getString(startKey, startDef), 23 * 60);
+                new TimePickerDialog(SettingsActivity.this, new TimePickerDialog.OnTimeSetListener() {
+                    @Override public void onTimeSet(TimePicker view, int h, int m) {
+                        String val = String.format("%02d:%02d", h, m);
+                        prefs.edit().putString(startKey, val).commit();
+                        Prefs.markConfigDirty(SettingsActivity.this);
+                        sBtn.setText(label + " с " + val);
+                    }
+                }, min / 60, min % 60, true).show();
+            }
+        });
+        eBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int min = PowerHelper.parseTimeToMinutes(prefs.getString(endKey, endDef), 7 * 60);
+                new TimePickerDialog(SettingsActivity.this, new TimePickerDialog.OnTimeSetListener() {
+                    @Override public void onTimeSet(TimePicker view, int h, int m) {
+                        String val = String.format("%02d:%02d", h, m);
+                        prefs.edit().putString(endKey, val).commit();
+                        Prefs.markConfigDirty(SettingsActivity.this);
+                        eBtn.setText("до " + val);
+                    }
+                }, min / 60, min % 60, true).show();
+            }
+        });
+        r.addView(sBtn, rowBtnLp(6));
+        r.addView(eBtn, rowBtnLp(0));
+        return r;
+    }
+
+    // ==================== TAB 4: ЛОГИ СОБЫТИЙ ====================
+    private void buildLogsTab() {
+        LinearLayout card = makeCard();
+        LinearLayout hr = new LinearLayout(this);
+        hr.setOrientation(LinearLayout.HORIZONTAL);
+        hr.setGravity(Gravity.CENTER_VERTICAL);
+        hr.addView(cardTitle("Журнал событий телефона"), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button clearBtn = pillBtn("Очистить", 0xFF3F1D24, 0xFFFCA5A5, 12f);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                ClockLogger.clear(SettingsActivity.this);
+                renderCurrentTab();
+            }
+        });
+        hr.addView(clearBtn);
+        card.addView(hr);
+
+        LinearLayout filters = new LinearLayout(this);
+        filters.setOrientation(LinearLayout.HORIZONTAL);
+        filters.setPadding(0, 6, 0, 10);
+        String[][] fDefs = new String[][] { {"all", "Все"}, {"ok", "Успешно"}, {"warn", "Предупр."}, {"error", "Ошибки"} };
+        for (int i = 0; i < fDefs.length; i++) {
+            final String fk = fDefs[i][0];
+            boolean act = fk.equals(logFilter);
+            Button fb = pillBtn(fDefs[i][1], act ? 0xFFF8FAFC : 0xFF1E293B, act ? 0xFF0A0E17 : 0xFFCBD5E1, 12f);
+            fb.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    logFilter = fk;
+                    renderCurrentTab();
+                }
+            });
+            filters.addView(fb, rowBtnLp(i < 3 ? 6 : 0));
+        }
+        card.addView(filters);
+
+        List<JSONObject> logs = ClockLogger.getRecent(this, logFilter, 60);
+        if (logs.isEmpty()) {
+            card.addView(labelTv("Пока нет событий по выбранному фильтру.", 13.5f, 0xFF94A3B8));
+        } else {
+            java.text.SimpleDateFormat tf = new java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.getDefault());
+            for (JSONObject j : logs) {
+                String st = j.optString("status", "info");
+                int iconType = "ok".equals(st) ? 6 : ("error".equals(st) ? 8 : ("warn".equals(st) ? 7 : 5));
+                int stCol = "ok".equals(st) ? 0xFF34D399 : ("error".equals(st) ? 0xFFF87171 : ("warn".equals(st) ? 0xFFFBBF24 : 0xFF60A5FA));
+
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                GradientDrawable rbg = new GradientDrawable();
+                rbg.setColor(0xFF0F1523);
+                rbg.setCornerRadius(12f);
+                rbg.setStroke(1, 0xFF1E293B);
+                row.setBackground(rbg);
+                row.setPadding(12, 8, 12, 8);
+
+                row.addView(new TabIconView(this, iconType, stCol), new LinearLayout.LayoutParams(dp(18), dp(18)));
+
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+                ilp.leftMargin = 10;
+                TextView t1 = labelTv(j.optString("title", "Событие"), 13.5f, 0xFFF1F5F9);
+                t1.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+                info.addView(t1);
+                String det = j.optString("detail", "");
+                if (det.length() > 0) info.addView(labelTv(det, 11.5f, 0xFF94A3B8));
+                row.addView(info, ilp);
+
+                TextView timeTv = labelTv(tf.format(new java.util.Date(j.optLong("ts", 0L))), 11f, 0xFF64748B);
+                row.addView(timeTv);
+
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.topMargin = 6;
+                card.addView(row, rlp);
+            }
+        }
+        contentHost.addView(card, cardLp());
     }
 
     // ==================== Shared UI Rows ====================
@@ -1410,6 +1907,7 @@ public class SettingsActivity extends Activity {
         handler.removeCallbacks(liveSyncTick);
         handler.removeCallbacks(metricsTick);
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+        if (testSoundWake.isRunning()) testSoundWake.stop();
         stopPreview();
         super.onPause();
     }
@@ -1586,6 +2084,34 @@ public class SettingsActivity extends Activity {
                 path.lineTo(s * 0.31f, s * 0.50f);
                 path.lineTo(s * 0.65f, s * 0.82f);
                 c.drawPath(path, p);
+            } else if (type == 5) {
+                // Log list icon
+                c.drawLine(s * 0.20f, s * 0.28f, s * 0.82f, s * 0.28f, p);
+                c.drawLine(s * 0.20f, s * 0.52f, s * 0.82f, s * 0.52f, p);
+                c.drawLine(s * 0.20f, s * 0.76f, s * 0.60f, s * 0.76f, p);
+            } else if (type == 6) {
+                // OK checkmark circle
+                c.drawCircle(s * 0.50f, s * 0.50f, s * 0.36f, p);
+                path.reset();
+                path.moveTo(s * 0.33f, s * 0.52f);
+                path.lineTo(s * 0.46f, s * 0.65f);
+                path.lineTo(s * 0.69f, s * 0.38f);
+                c.drawPath(path, p);
+            } else if (type == 7) {
+                // Warning triangle
+                path.reset();
+                path.moveTo(s * 0.50f, s * 0.16f);
+                path.lineTo(s * 0.86f, s * 0.82f);
+                path.lineTo(s * 0.14f, s * 0.82f);
+                path.close();
+                c.drawPath(path, p);
+                c.drawLine(s * 0.50f, s * 0.42f, s * 0.50f, s * 0.62f, p);
+                c.drawPoint(s * 0.50f, s * 0.72f, p);
+            } else if (type == 8) {
+                // Error cross circle
+                c.drawCircle(s * 0.50f, s * 0.50f, s * 0.36f, p);
+                c.drawLine(s * 0.36f, s * 0.36f, s * 0.64f, s * 0.64f, p);
+                c.drawLine(s * 0.64f, s * 0.36f, s * 0.36f, s * 0.64f, p);
             }
         }
     }

@@ -11,6 +11,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.net.ConnectivityManager;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.BatteryManager;
@@ -32,14 +33,31 @@ public class MainActivity extends Activity implements SensorEventListener {
     private GestureDetector gestureDetector;
     private SensorManager sensorManager;
     private Sensor lightSensor;
+    private WifiManager.WifiLock wifiLock;
+    private final SoundWakeDetector soundWake = new SoundWakeDetector();
     private final Handler handler = new Handler();
 
+    // Touch & swipe state
     private float startDragBrightness = 0.72f;
     private boolean draggingVertical = false;
     private boolean draggingHorizontal = false;
     private boolean draggingMenuPull = false;
     private float downX = 0f, downY = 0f;
     private boolean menuOpenedThisGesture = false;
+
+    // Smooth brightness interpolation
+    private float currentBrightness = 0.72f;
+    private float targetBrightness = 0.72f;
+    private boolean brightnessAnimating = false;
+
+    // Smart ambient light & sleep state
+    private float smoothedLux = -1f;
+    private boolean sensorDarkNight = false;
+    private long darkStateSinceUp = 0L;
+    private boolean darkCandidate = false;
+    private long tempWakeUntilMs = 0L;
+    private boolean lastLoggedNight = false;
+    private boolean lastLoggedSleep = false;
 
     // Smooth ease-out carousel settle animation
     private boolean settling = false;
@@ -61,6 +79,36 @@ public class MainActivity extends Activity implements SensorEventListener {
             clockView.batteryCharging = (status == BatteryManager.BATTERY_STATUS_CHARGING
                     || status == BatteryManager.BATTERY_STATUS_FULL);
             clockView.batteryTempC = temp / 10f;
+        }
+    };
+
+    private final BroadcastReceiver netReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            updateSystemMetrics();
+            SiteSync.pushSoon(getApplicationContext());
+        }
+    };
+
+    private final Runnable brightnessAnimTick = new Runnable() {
+        @Override public void run() {
+            float diff = targetBrightness - currentBrightness;
+            if (Math.abs(diff) < 0.004f) {
+                currentBrightness = targetBrightness;
+                brightnessAnimating = false;
+                writeWindowBrightness(currentBrightness);
+                return;
+            }
+            currentBrightness += diff * 0.14f; // smooth ~450ms settle at 60Hz
+            writeWindowBrightness(currentBrightness);
+            handler.postDelayed(this, 16L);
+        }
+    };
+
+    private final Runnable modeEvalTick = new Runnable() {
+        @Override public void run() {
+            evaluateModesAndBrightness(false);
+            handler.postDelayed(this, 1000L);
         }
     };
 
@@ -89,8 +137,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                     runOnUiThread(new Runnable() {
                                         @Override public void run() {
                                             SharedPreferences p = Prefs.get(MainActivity.this);
-                                            boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
-                                            applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
+                                            evaluateModesAndBrightness(false);
                                             int f = p.getInt(Prefs.KEY_FACE, 0);
                                             if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
                                             SettingsActivity.notifyRemoteConfigUpdated();
@@ -98,32 +145,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                                     });
                                 }
                                 @Override public void onRemoteCommand(final JSONObject cmd) {
-                                    final String type = cmd.optString("type", "");
-                                    if ("test_alarm".equals(type)) {
-                                        runOnUiThread(new Runnable() {
-                                            @Override public void run() {
-                                                SiteSync.handleTestAlarmCommand(MainActivity.this, cmd);
-                                            }
-                                        });
-                                    } else if ("ota".equals(type)) {
-                                        OtaUpdater.checkAndMaybeInstall(getApplicationContext(), true, null);
-                                    } else if ("check_ota".equals(type)) {
-                                        OtaUpdater.checkForUpdate(getApplicationContext(), new OtaUpdater.Callback() {
-                                            @Override public void onStatus(String msg) {}
-                                            @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
-                                                runOnUiThread(new Runnable() {
-                                                    @Override public void run() {
-                                                        showBanner("Доступно v" + info.versionName);
-                                                    }
-                                                });
-                                            }
-                                            @Override public void onDone(boolean updated, final String msg) {
-                                                runOnUiThread(new Runnable() {
-                                                    @Override public void run() { showBanner(msg); }
-                                                });
-                                            }
-                                        });
-                                    }
+                                    handleRemoteCmd(cmd);
                                 }
                             }
                     );
@@ -132,6 +154,78 @@ public class MainActivity extends Activity implements SensorEventListener {
             handler.postDelayed(this, 2500L);
         }
     };
+
+    private void handleRemoteCmd(final JSONObject cmd) {
+        final String type = cmd.optString("type", "");
+        if ("test_alarm".equals(type)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    tempWakeUntilMs = System.currentTimeMillis() + 60_000L;
+                    evaluateModesAndBrightness(false);
+                    SiteSync.handleTestAlarmCommand(MainActivity.this, cmd);
+                }
+            });
+        } else if ("ota".equals(type)) {
+            ClockLogger.log(this, "web", "ota", "info", "Удалённая команда OTA", "Запуск обновления с сайта");
+            OtaUpdater.checkAndMaybeInstall(getApplicationContext(), true, null);
+        } else if ("check_ota".equals(type)) {
+            OtaUpdater.checkForUpdate(getApplicationContext(), new OtaUpdater.Callback() {
+                @Override public void onStatus(String msg) {}
+                @Override public void onUpdateAvailable(final OtaUpdater.UpdateInfo info) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { showBanner("Доступно v" + info.versionName); }
+                    });
+                }
+                @Override public void onDone(boolean updated, final String msg) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { showBanner(msg); }
+                    });
+                }
+            });
+        } else if ("screen_off".equals(type)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    tempWakeUntilMs = 0L;
+                    Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, true).commit();
+                    Prefs.markConfigDirty(MainActivity.this);
+                    evaluateModesAndBrightness(false);
+                    ClockLogger.log(MainActivity.this, "web", "screen", "ok", "Экран выключен", "Команда с сайта");
+                }
+            });
+        } else if ("screen_on".equals(type)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
+                    Prefs.markConfigDirty(MainActivity.this);
+                    PowerHelper.hardwareWakeAndUnlock(MainActivity.this);
+                    clockView.triggerWakeRipple();
+                    evaluateModesAndBrightness(false);
+                    showBanner("Экран включён");
+                    ClockLogger.log(MainActivity.this, "web", "screen", "ok", "Экран включён", "Команда с сайта");
+                }
+            });
+        } else if ("lock".equals(type)) {
+            ClockLogger.log(this, "web", "screen", "info", "Блокировка экрана", "Команда с сайта");
+            PowerHelper.hardwareLockScreen(this);
+        } else if ("unlock".equals(type)) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    Prefs.get(MainActivity.this).edit().putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false).commit();
+                    Prefs.markConfigDirty(MainActivity.this);
+                    PowerHelper.hardwareWakeAndUnlock(MainActivity.this);
+                    clockView.triggerWakeRipple();
+                    evaluateModesAndBrightness(false);
+                    showBanner("Разблокировано");
+                    ClockLogger.log(MainActivity.this, "web", "screen", "ok", "Экран разблокирован", "Команда с сайта");
+                }
+            });
+        } else if ("reconnect".equals(type)) {
+            SiteSync.forceResetAndReconnect(getApplicationContext());
+            runOnUiThread(new Runnable() {
+                @Override public void run() { showBanner("Переподключение..."); }
+            });
+        }
+    }
 
     private final Runnable startupOtaCheck = new Runnable() {
         @Override public void run() {
@@ -206,6 +300,16 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         OtaUpdater.sanitizeStaleStatus(this);
 
+        // Hold high-perf Wi-Fi lock so MT6582 doesn't silently drop connections overnight
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "s660alarm:wifilock");
+                wifiLock.setReferenceCounted(false);
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            }
+        } catch (Exception ignored) {}
+
         clockView = new ClockCanvasView(this);
         clockView.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
         clockView.menuHintAlpha = 1f;
@@ -217,14 +321,103 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         AlarmHelper.scheduleAlarm(this);
         AlarmHelper.scheduleOtaCheck(this);
+        AlarmHelper.scheduleWatchdog(this);
 
-        SharedPreferences p = Prefs.get(this);
-        boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
-        applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
+        evaluateModesAndBrightness(true);
         hideSystemUI();
 
         handler.postDelayed(menuHintFadeTick, 4500L);
         handler.postDelayed(startupOtaCheck, 20000L);
+        ClockLogger.log(this, "boot", "ok", "Часы запущены", "S660 Clock v" + OtaUpdater.getLocalVersionName(this));
+    }
+
+    private void evaluateModesAndBrightness(boolean immediate) {
+        SharedPreferences p = Prefs.get(this);
+        boolean manualNight = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
+        boolean schedNight = PowerHelper.isNightScheduledNow(this);
+        boolean autoDark = p.getBoolean(Prefs.KEY_AUTO_NIGHT_DARK, false);
+        if (!autoDark) sensorDarkNight = false;
+
+        boolean effectiveNight = manualNight || schedNight || sensorDarkNight;
+        String reason = manualNight ? "РУЧН." : (schedNight ? "РАСП." : (sensorDarkNight ? "ДАТЧИК" : ""));
+        clockView.effectiveNightTarget = effectiveNight;
+        clockView.nightReason = reason;
+        SiteSync.lastEffectiveNight = effectiveNight;
+
+        if (effectiveNight != lastLoggedNight) {
+            lastLoggedNight = effectiveNight;
+            if (immediate) {
+                clockView.snapNightImmediate(effectiveNight);
+            } else {
+                ClockLogger.log(this, "night", "info",
+                        effectiveNight ? "Ночной режим включён" : "Ночной режим выключен",
+                        effectiveNight ? ("Причина: " + reason) : "Возврат в дневной стиль");
+            }
+        }
+
+        // Sleep / Screen-Off evaluation
+        boolean manualSleep = p.getBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false);
+        boolean schedSleep = PowerHelper.isScreenOffScheduledNow(this);
+        boolean tempAwake = System.currentTimeMillis() < tempWakeUntilMs;
+        boolean shouldSleep = (manualSleep || schedSleep) && !tempAwake && !AlarmRingActivity.isRinging();
+
+        clockView.sleepTarget = shouldSleep;
+        SiteSync.lastScreenSleeping = shouldSleep;
+
+        if (shouldSleep != lastLoggedSleep) {
+            lastLoggedSleep = shouldSleep;
+            if (!immediate) {
+                ClockLogger.log(this, "screen", "info",
+                        shouldSleep ? "Экран переведён в сон" : "Экран проснулся",
+                        manualSleep ? "Вручную" : (schedSleep ? "По расписанию" : "Обычный режим"));
+            }
+        }
+
+        // Sync sound wake detector lifecycle (only listens while sleeping!)
+        boolean soundWakeEnabled = p.getBoolean(Prefs.KEY_SOUND_WAKE_ENABLED, false);
+        if (soundWakeEnabled && shouldSleep) {
+            soundWake.updateParams(Prefs.getSoundWakeMode(this), p.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65), false);
+            if (!soundWake.isRunning()) {
+                soundWake.start(this, new SoundWakeDetector.Listener() {
+                    @Override public void onTriggered(final String mode, final int peakLevelPct) {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                int holdSec = Math.max(10, Math.min(300, Prefs.get(MainActivity.this).getInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, 30)));
+                                tempWakeUntilMs = System.currentTimeMillis() + holdSec * 1000L;
+                                PowerHelper.hardwareWakeAndUnlock(MainActivity.this);
+                                clockView.triggerWakeRipple();
+                                evaluateModesAndBrightness(false);
+                                String mLbl = "clap".equals(mode) ? "двойному хлопку" : ("snap".equals(mode) ? "щелчку" : "звуку");
+                                showBanner("Пробуждение по " + mLbl);
+                                ClockLogger.log(MainActivity.this, "screen", "ok",
+                                        "Пробуждение по звуку", "Режим: " + mode + ", пик " + peakLevelPct + "%");
+                            }
+                        });
+                    }
+                    @Override public void onLevelSample(int levelPct, float crest) {}
+                });
+            }
+        } else if (soundWake.isRunning()) {
+            soundWake.stop();
+        }
+
+        // Connection status for overlay icons
+        clockView.sitePaired = p.getString(Prefs.KEY_SITE_TOKEN, null) != null;
+        clockView.siteOnline = SiteSync.isOnline();
+        clockView.siteHealing = SiteSync.isHealing();
+
+        // Smooth brightness target calculation
+        float desired;
+        if (shouldSleep) {
+            desired = 0.01f;
+        } else if (effectiveNight) {
+            desired = 0.06f;
+        } else if (p.getBoolean(Prefs.KEY_AUTO_BRIGHTNESS, false) && smoothedLux >= 0f) {
+            desired = PowerHelper.computeAutoBrightness(smoothedLux);
+        } else {
+            desired = p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f);
+        }
+        applyBrightnessSmooth(desired, false, immediate);
     }
 
     private void openMenu(int tabIndex) {
@@ -246,25 +439,29 @@ public class MainActivity extends Activity implements SensorEventListener {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onSingleTapConfirmed(MotionEvent e) {
-                int w = clockView.getWidth();
-                int h = clockView.getHeight();
-                // Bottom pill handle tap zone -> easy Menu access!
-                if (e.getY() > h - 88f) {
-                    if (e.getX() < w * 0.25f) openMenu(1); // Faces
-                    else openMenu(0); // Home
+                // If sleeping, a gentle tap wakes the display smoothly
+                if (clockView.sleepTarget) {
+                    int holdSec = Math.max(10, Math.min(300, Prefs.get(MainActivity.this).getInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, 30)));
+                    tempWakeUntilMs = System.currentTimeMillis() + holdSec * 1000L;
+                    clockView.triggerWakeRipple();
+                    evaluateModesAndBrightness(false);
                     return true;
                 }
-                // Top-right corner -> Settings/Menu
+                int w = clockView.getWidth();
+                int h = clockView.getHeight();
+                if (e.getY() > h - 88f) {
+                    if (e.getX() < w * 0.25f) openMenu(1);
+                    else openMenu(0);
+                    return true;
+                }
                 if (e.getY() < 80f && e.getX() > w - 180f) {
                     openMenu(0);
                     return true;
                 }
-                // Top-left corner -> Alarms tab
                 if (e.getY() < 80f && e.getX() < 200f) {
                     openMenu(2);
                     return true;
                 }
-                // Gentle tap on screen brings back the Menu pill hint briefly
                 clockView.menuHintAlpha = 1f;
                 handler.removeCallbacks(menuHintFadeTick);
                 handler.postDelayed(menuHintFadeTick, 3500L);
@@ -277,7 +474,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 boolean night = !p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
                 p.edit().putBoolean(Prefs.KEY_NIGHT_MODE, night).commit();
                 Prefs.markConfigDirty(MainActivity.this);
-                applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
+                evaluateModesAndBrightness(false);
                 showBanner(night ? "Ночной режим" : "Обычный режим");
                 return true;
             }
@@ -292,6 +489,7 @@ public class MainActivity extends Activity implements SensorEventListener {
             @Override
             public boolean onTouch(View v, MotionEvent ev) {
                 gestureDetector.onTouchEvent(ev);
+                if (clockView.sleepTarget) return true;
                 int w = clockView.getWidth();
                 int h = clockView.getHeight();
                 if (w <= 0 || h <= 0) return true;
@@ -307,11 +505,10 @@ public class MainActivity extends Activity implements SensorEventListener {
                     draggingMenuPull = false;
                     menuOpenedThisGesture = false;
                     clockView.menuPullOffsetY = 0f;
-                    startDragBrightness = getWindow().getAttributes().screenBrightness;
-                    if (startDragBrightness < 0f) startDragBrightness = Prefs.get(MainActivity.this).getFloat(Prefs.KEY_BRIGHTNESS, 0.72f);
+                    startDragBrightness = currentBrightness;
                 } else if (act == MotionEvent.ACTION_MOVE) {
                     float dx = ev.getX() - downX;
-                    float dyUp = downY - ev.getY(); // positive when swiping UP
+                    float dyUp = downY - ev.getY();
                     if (!draggingHorizontal && !draggingVertical && !draggingMenuPull) {
                         if (Math.abs(dx) > 28f && Math.abs(dx) > Math.abs(dyUp) * 1.25f) {
                             draggingHorizontal = true;
@@ -337,7 +534,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                         }
                     } else if (draggingVertical) {
                         float delta = dyUp / (float) h;
-                        applyBrightness(startDragBrightness + delta, true);
+                        applyBrightnessSmooth(startDragBrightness + delta, true, true);
                     }
                 } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                     clockView.menuPullOffsetY = 0f;
@@ -355,14 +552,12 @@ public class MainActivity extends Activity implements SensorEventListener {
                         settling = true;
                         handler.post(settleTick);
                     } else if (draggingVertical) {
-                        float nb = getWindow().getAttributes().screenBrightness;
+                        float nb = currentBrightness;
                         if (nb >= 0.04f) {
                             SharedPreferences.Editor ed = Prefs.get(MainActivity.this).edit()
-                                    .putFloat(Prefs.KEY_BRIGHTNESS, nb);
-                            // Don't blind user by turning off Night Mode on tiny downward drags
-                            if (nb >= 0.22f) {
-                                ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
-                            }
+                                    .putFloat(Prefs.KEY_BRIGHTNESS, nb)
+                                    .putBoolean(Prefs.KEY_AUTO_BRIGHTNESS, false);
+                            if (nb >= 0.22f) ed.putBoolean(Prefs.KEY_NIGHT_MODE, false);
                             ed.commit();
                             Prefs.markConfigDirty(MainActivity.this);
                         }
@@ -378,20 +573,33 @@ public class MainActivity extends Activity implements SensorEventListener {
         });
     }
 
-    private void applyBrightness(float b, boolean showHud) {
-        b = Math.max(0.04f, Math.min(1.0f, b));
+    private void writeWindowBrightness(float b) {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.screenBrightness = b;
+        lp.screenBrightness = Math.max(0.01f, Math.min(1.0f, b));
         getWindow().setAttributes(lp);
+    }
+
+    private void applyBrightnessSmooth(float b, boolean showHud, boolean immediate) {
+        b = Math.max(0.01f, Math.min(1.0f, b));
+        targetBrightness = b;
+        if (immediate) {
+            brightnessAnimating = false;
+            handler.removeCallbacks(brightnessAnimTick);
+            currentBrightness = b;
+            writeWindowBrightness(b);
+        } else if (!brightnessAnimating) {
+            brightnessAnimating = true;
+            handler.post(brightnessAnimTick);
+        }
         if (showHud) {
-            clockView.brightnessHudPct = (int) (b * 100f);
+            clockView.brightnessHudPct = Math.round(b * 100f);
             clockView.brightnessHudAlpha = 1.0f;
         }
     }
 
     private void showBanner(String msg) {
         clockView.toastBanner = msg;
-        clockView.toastUntilMs = System.currentTimeMillis() + 1800L;
+        clockView.toastUntilMs = System.currentTimeMillis() + 1900L;
     }
 
     private void updateSystemMetrics() {
@@ -418,27 +626,34 @@ public class MainActivity extends Activity implements SensorEventListener {
                     if (ssid.length() > 10) ssid = ssid.substring(0, 10);
                     clockView.wifiPct = pct;
                     clockView.wifiLabel = ssid + " " + pct + "%";
+                    clockView.wifiConnected = true;
                     SiteSync.lastWifiRssi = rssi;
                     SiteSync.lastWifiPct = pct;
                 } else {
                     clockView.wifiPct = 0;
                     clockView.wifiLabel = "Не подкл.";
+                    clockView.wifiConnected = false;
                     SiteSync.lastWifiRssi = -100;
                     SiteSync.lastWifiPct = 0;
                 }
             } else {
                 clockView.wifiPct = 0;
                 clockView.wifiLabel = "Выкл";
+                clockView.wifiConnected = false;
                 SiteSync.lastWifiRssi = -100;
                 SiteSync.lastWifiPct = 0;
             }
         } catch (Exception e) {
             clockView.wifiPct = 0;
             clockView.wifiLabel = "Н/Д";
+            clockView.wifiConnected = false;
             SiteSync.lastWifiRssi = -100;
             SiteSync.lastWifiPct = 0;
         }
         clockView.otaBadge = "v" + OtaUpdater.getLocalVersionName(this);
+        clockView.sitePaired = Prefs.get(this).getString(Prefs.KEY_SITE_TOKEN, null) != null;
+        clockView.siteOnline = SiteSync.isOnline();
+        clockView.siteHealing = SiteSync.isHealing();
     }
 
     private void hideSystemUI() {
@@ -458,14 +673,18 @@ public class MainActivity extends Activity implements SensorEventListener {
         sForeground = true;
         hideSystemUI();
         registerReceiver(batteryReceiver, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        IntentFilter nf = new IntentFilter();
+        nf.addAction(ConnectivityManager.CONNECTIVITY_ACTION);
+        nf.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+        nf.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
+        registerReceiver(netReceiver, nf);
         if (sensorManager != null && lightSensor != null) {
             sensorManager.registerListener(this, lightSensor, SensorManager.SENSOR_DELAY_NORMAL);
         }
         handler.post(metricsTick);
         handler.post(syncTick);
-        SharedPreferences p = Prefs.get(this);
-        boolean night = p.getBoolean(Prefs.KEY_NIGHT_MODE, false);
-        applyBrightness(night ? 0.06f : p.getFloat(Prefs.KEY_BRIGHTNESS, 0.72f), false);
+        handler.post(modeEvalTick);
+        evaluateModesAndBrightness(false);
     }
 
     @Override
@@ -473,7 +692,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         sForeground = false;
         handler.removeCallbacks(metricsTick);
         handler.removeCallbacks(syncTick);
+        handler.removeCallbacks(modeEvalTick);
+        handler.removeCallbacks(brightnessAnimTick);
+        brightnessAnimating = false;
+        if (soundWake.isRunning()) soundWake.stop();
         try { unregisterReceiver(batteryReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(netReceiver); } catch (Exception ignored) {}
         if (sensorManager != null) sensorManager.unregisterListener(this);
         super.onPause();
     }
@@ -482,6 +706,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     protected void onDestroy() {
         handler.removeCallbacks(startupOtaCheck);
         handler.removeCallbacks(menuHintFadeTick);
+        if (soundWake.isRunning()) soundWake.stop();
+        if (wifiLock != null && wifiLock.isHeld()) {
+            try { wifiLock.release(); } catch (Exception ignored) {}
+        }
         super.onDestroy();
     }
 
@@ -493,8 +721,32 @@ public class MainActivity extends Activity implements SensorEventListener {
 
     @Override public void onBackPressed() {}
 
-    @Override public void onSensorChanged(SensorEvent event) {
-        if (event.sensor.getType() == Sensor.TYPE_LIGHT) clockView.lightLux = event.values[0];
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event.sensor.getType() != Sensor.TYPE_LIGHT) return;
+        float lux = Math.max(0f, event.values[0]);
+        clockView.lightLux = lux;
+        SiteSync.lastLux = lux;
+        if (smoothedLux < 0f) smoothedLux = lux;
+        else smoothedLux = smoothedLux * 0.78f + lux * 0.22f;
+
+        SharedPreferences p = Prefs.get(this);
+        if (p.getBoolean(Prefs.KEY_AUTO_NIGHT_DARK, false)) {
+            int thr = p.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3);
+            float exitThr = thr + Math.max(3f, thr * 0.8f);
+            boolean wantDark = sensorDarkNight ? (smoothedLux <= exitThr) : (smoothedLux <= thr);
+            long nowUp = SystemClock.uptimeMillis();
+            if (wantDark != darkCandidate) {
+                darkCandidate = wantDark;
+                darkStateSinceUp = nowUp;
+            } else if (wantDark != sensorDarkNight) {
+                long needMs = wantDark ? 3500L : 2500L;
+                if (nowUp - darkStateSinceUp >= needMs) {
+                    sensorDarkNight = wantDark;
+                    evaluateModesAndBrightness(false);
+                }
+            }
+        }
     }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}

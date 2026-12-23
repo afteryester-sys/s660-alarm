@@ -32,14 +32,35 @@ public class Prefs {
     public static final String KEY_ALARMS_JSON = "alarms_json";
     public static final String KEY_RINGTONES_JSON = "ringtones_json";
 
-    // Widgets
+    // Widgets (existing + 4 new in v1.3.0)
     public static final String KEY_W_BATTERY = "w_battery";
     public static final String KEY_W_RAM = "w_ram";
     public static final String KEY_W_WIFI = "w_wifi";
     public static final String KEY_W_ALARM = "w_alarm";
     public static final String KEY_W_LIGHT = "w_light";
     public static final String KEY_W_OTA = "w_ota";
+    public static final String KEY_W_TEMP = "w_temp";
+    public static final String KEY_W_DAYPROG = "w_dayprog";
+    public static final String KEY_W_UPTIME = "w_uptime";
+    public static final String KEY_W_NIGHT = "w_night";
     public static final String KEY_SHOW_SECONDS = "show_seconds";
+
+    // Smart brightness, Night schedule, Screen sleep & Sound Wake
+    public static final String KEY_AUTO_BRIGHTNESS = "auto_brightness";
+    public static final String KEY_AUTO_NIGHT_DARK = "auto_night_dark";
+    public static final String KEY_NIGHT_LUX_THRESHOLD = "night_lux_threshold"; // 0..40 lx
+    public static final String KEY_NIGHT_SCHEDULE_ENABLED = "night_schedule_enabled";
+    public static final String KEY_NIGHT_START = "night_start";
+    public static final String KEY_NIGHT_END = "night_end";
+    public static final String KEY_SCREEN_OFF_SCHEDULE_ENABLED = "screen_off_schedule_enabled";
+    public static final String KEY_SCREEN_OFF_START = "screen_off_start";
+    public static final String KEY_SCREEN_OFF_END = "screen_off_end";
+    public static final String KEY_SCREEN_OFF_MANUAL = "screen_off_manual";
+    public static final String KEY_SOUND_WAKE_ENABLED = "sound_wake_enabled";
+    public static final String KEY_SOUND_WAKE_MODE = "sound_wake_mode"; // "snap" | "clap" | "any"
+    public static final String KEY_SOUND_WAKE_SENS = "sound_wake_sens"; // 1..100
+    public static final String KEY_SOUND_WAKE_HOLD_SEC = "sound_wake_hold_sec"; // 10..300
+    public static final String KEY_SHOW_CONN_OVERLAY = "show_conn_overlay";
 
     // System & OTA
     public static final String KEY_AUTO_START_BOOT = "auto_start_boot";
@@ -124,6 +145,12 @@ public class Prefs {
         String m = get(c).getString(KEY_COLON_MODE, "gentle");
         if ("classic".equals(m) || "solid".equals(m)) return m;
         return "gentle";
+    }
+
+    public static String getSoundWakeMode(Context c) {
+        String m = get(c).getString(KEY_SOUND_WAKE_MODE, "snap");
+        if ("clap".equals(m) || "any".equals(m)) return m;
+        return "snap";
     }
 
     public static String getDeviceId(Context c) {

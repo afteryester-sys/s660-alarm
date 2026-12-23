@@ -3,6 +3,7 @@ package ru.afteryester.s660alarm;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.wifi.WifiManager;
 import android.os.SystemClock;
 import android.util.Base64;
 import org.json.JSONArray;
@@ -20,10 +21,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Two-way real-time sync between Lenovo S660 Clock and afteryester.ru/services/clock
- * using static curl 8.21 + OpenSSL 3.5.7 (TLS 1.3).
+ * using static curl 8.21 + OpenSSL 3.5.7 (TLS 1.3), with strict process timeout killer
+ * and escalating Wi-Fi self-healing recovery.
  */
 public class SiteSync {
     public interface OnRemoteConfigListener {
@@ -33,7 +36,17 @@ public class SiteSync {
 
     private static final Object SYNC_LOCK = new Object();
     private static final AtomicBoolean RINGTONE_SYNCING = new AtomicBoolean(false);
+    private static final AtomicBoolean SYNC_IN_FLIGHT = new AtomicBoolean(false);
+    private static final AtomicInteger FAIL_COUNT = new AtomicInteger(0);
+
     private static volatile long lastPushScheduled = 0L;
+    private static volatile long lastSuccessMs = 0L;
+    private static volatile long lastSoftHealMs = 0L;
+    private static volatile long lastRootReassocMs = 0L;
+    private static volatile long lastWifiBounceMs = 0L;
+    private static volatile boolean wasOfflineLogged = false;
+    private static volatile boolean currentlyOnline = false;
+    private static volatile boolean healingNow = false;
 
     // Cached latest telemetry for immediate pushSoon() calls
     public static volatile int lastBat = 80;
@@ -45,6 +58,50 @@ public class SiteSync {
     public static volatile int lastWifiRssi = -100;
     public static volatile int lastWifiPct = 0;
     public static volatile float lastLux = -1f;
+    public static volatile boolean lastEffectiveNight = false;
+    public static volatile boolean lastScreenSleeping = false;
+
+    public static boolean isOnline() {
+        return currentlyOnline && lastSuccessMs > 0L && (System.currentTimeMillis() - lastSuccessMs) < 18_000L;
+    }
+
+    public static boolean isHealing() {
+        return healingNow;
+    }
+
+    public static int getFailCount() {
+        return FAIL_COUNT.get();
+    }
+
+    public static long getLastSuccessMs() {
+        return lastSuccessMs;
+    }
+
+    public static void forceResetAndReconnect(final Context c) {
+        FAIL_COUNT.set(0);
+        wasOfflineLogged = false;
+        ClockLogger.log(c, "sync", "info", "Ручное переподключение", "Перезапуск канала синхронизации");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                healingNow = true;
+                try {
+                    try {
+                        WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                        if (wm != null) {
+                            if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
+                            wm.reassociate();
+                            wm.reconnect();
+                        }
+                    } catch (Exception ignored) {}
+                    PowerHelper.softReassociateWifiRoot();
+                    try { Thread.sleep(1500L); } catch (InterruptedException ignored) {}
+                    sendHeartbeat(c, lastBat, lastCharging, lastBatTemp, lastRamFree, lastRamTotal, lastWifi, lastLux, null);
+                } finally {
+                    healingNow = false;
+                }
+            }
+        }).start();
+    }
 
     public static void pushSoon(final Context c) {
         final long now = SystemClock.uptimeMillis();
@@ -59,12 +116,50 @@ public class SiteSync {
         }).start();
     }
 
+    private static int waitForWithTimeout(final Process p, final long timeoutMs) throws Exception {
+        final boolean[] killed = new boolean[] { false };
+        Thread watchdog = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    Thread.sleep(timeoutMs);
+                    killed[0] = true;
+                    p.destroy();
+                } catch (InterruptedException ignored) {}
+            }
+        });
+        watchdog.start();
+        try {
+            int rc = p.waitFor();
+            watchdog.interrupt();
+            if (killed[0]) throw new Exception("curl timeout (" + timeoutMs + "ms)");
+            return rc;
+        } catch (InterruptedException e) {
+            watchdog.interrupt();
+            try { p.destroy(); } catch (Throwable ignored) {}
+            throw e;
+        }
+    }
+
+    private static String resolveHostFresh(String host) throws Exception {
+        InetAddress[] addrs = InetAddress.getAllByName(host);
+        if (addrs != null && addrs.length > 0) {
+            // Prefer IPv4 for MTK Android 4.4 Wi-Fi reliability
+            for (InetAddress a : addrs) {
+                String ha = a.getHostAddress();
+                if (ha != null && ha.indexOf(':') < 0) return ha;
+            }
+            return addrs[0].getHostAddress();
+        }
+        return InetAddress.getByName(host).getHostAddress();
+    }
+
     public static String postJson(Context c, String urlStr, String jsonBody, String token) throws Exception {
         synchronized (SYNC_LOCK) {
             URL u = new URL(urlStr);
             String host = u.getHost();
             int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
-            String ip = InetAddress.getByName(host).getHostAddress();
+            String ip = resolveHostFresh(host);
+            String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
 
             File bodyFile = new File(c.getCacheDir(), "sync_req_" + Thread.currentThread().getId() + ".json");
             File respFile = new File(c.getCacheDir(), "sync_resp_" + Thread.currentThread().getId() + ".json");
@@ -77,26 +172,39 @@ public class SiteSync {
             cmd.add(OtaUpdater.CURL_BIN);
             cmd.add("-sS");
             cmd.add("-k");
-            cmd.add("--connect-timeout"); cmd.add("8");
-            cmd.add("--max-time"); cmd.add("20");
+            cmd.add("--connect-timeout"); cmd.add("7");
+            cmd.add("--max-time"); cmd.add("18");
             cmd.add("-X"); cmd.add("POST");
             cmd.add("-H"); cmd.add("Content-Type: application/json");
             if (token != null && token.length() > 0) {
                 cmd.add("-H"); cmd.add("X-Clock-Token: " + token);
             }
-            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + ip);
+            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
             cmd.add("--data-binary"); cmd.add("@" + bodyFile.getAbsolutePath());
             cmd.add("-o"); cmd.add(respFile.getAbsolutePath());
             cmd.add(urlStr);
 
             Process p = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
-            InputStream es = p.getErrorStream();
-            ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
-            byte[] tmp = new byte[512];
-            int n;
-            while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
-            int rc = p.waitFor();
-            bodyFile.delete();
+            final ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
+            final InputStream es = p.getErrorStream();
+            Thread errReader = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        byte[] tmp = new byte[512];
+                        int n;
+                        while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            errReader.start();
+
+            int rc;
+            try {
+                rc = waitForWithTimeout(p, 22_000L);
+            } finally {
+                try { errReader.join(500L); } catch (InterruptedException ignored) {}
+                bodyFile.delete();
+            }
 
             if (rc != 0) {
                 respFile.delete();
@@ -105,6 +213,7 @@ public class SiteSync {
             FileInputStream fis = new FileInputStream(respFile);
             ByteArrayOutputStream rbuf = new ByteArrayOutputStream();
             byte[] rb = new byte[2048];
+            int n;
             while ((n = fis.read(rb)) != -1) rbuf.write(rb, 0, n);
             fis.close();
             respFile.delete();
@@ -132,6 +241,7 @@ public class SiteSync {
             throw new Exception(j.optString("error", "Ошибка регистрации кода"));
         }
         p.edit().putString(Prefs.KEY_PAIR_CODE, code).putString(Prefs.KEY_SITE_STATUS, "Ожидает код " + code).commit();
+        ClockLogger.log(c, "sync", "info", "Сгенерирован код привязки", "Код: " + code);
         return code;
     }
 
@@ -153,6 +263,10 @@ public class SiteSync {
                             .putInt(Prefs.KEY_SITE_CONFIG_VER, j.optInt("configVersion", 0))
                             .putString(Prefs.KEY_SITE_STATUS, "Подключено")
                             .commit();
+                    currentlyOnline = true;
+                    lastSuccessMs = System.currentTimeMillis();
+                    FAIL_COUNT.set(0);
+                    ClockLogger.log(c, "sync", "ok", "Привязка к сайту", "Подключено к afteryester.ru");
                     if (j.has("config")) applyRemoteConfig(c, j.getJSONObject("config"));
                     if (j.has("ringtones")) syncRingtonesAsync(c.getApplicationContext(), j.getJSONArray("ringtones"));
                     return true;
@@ -177,6 +291,23 @@ public class SiteSync {
             cfg.put("otaAutoUpdate", Prefs.isOtaAutoUpdate(c));
             cfg.put("otaIntervalHours", p.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 6));
 
+            // v1.3.0 Smart brightness / night / sleep / sound wake / connection overlay
+            cfg.put("autoBrightness", p.getBoolean(Prefs.KEY_AUTO_BRIGHTNESS, false));
+            cfg.put("autoNightDark", p.getBoolean(Prefs.KEY_AUTO_NIGHT_DARK, false));
+            cfg.put("nightLuxThreshold", p.getInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, 3));
+            cfg.put("nightScheduleEnabled", p.getBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, false));
+            cfg.put("nightStart", p.getString(Prefs.KEY_NIGHT_START, "23:00"));
+            cfg.put("nightEnd", p.getString(Prefs.KEY_NIGHT_END, "07:00"));
+            cfg.put("screenOffScheduleEnabled", p.getBoolean(Prefs.KEY_SCREEN_OFF_SCHEDULE_ENABLED, false));
+            cfg.put("screenOffStart", p.getString(Prefs.KEY_SCREEN_OFF_START, "01:00"));
+            cfg.put("screenOffEnd", p.getString(Prefs.KEY_SCREEN_OFF_END, "06:30"));
+            cfg.put("screenOffManual", p.getBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, false));
+            cfg.put("soundWakeEnabled", p.getBoolean(Prefs.KEY_SOUND_WAKE_ENABLED, false));
+            cfg.put("soundWakeMode", Prefs.getSoundWakeMode(c));
+            cfg.put("soundWakeSensitivity", p.getInt(Prefs.KEY_SOUND_WAKE_SENS, 65));
+            cfg.put("soundWakeHoldSec", p.getInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, 30));
+            cfg.put("showConnOverlay", p.getBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, true));
+
             JSONArray ef = new JSONArray();
             for (Integer id : Prefs.getEnabledFaces(c)) ef.put(id);
             cfg.put("enabledFaces", ef);
@@ -192,9 +323,62 @@ public class SiteSync {
             w.put("alarm", p.getBoolean(Prefs.KEY_W_ALARM, true));
             w.put("light", p.getBoolean(Prefs.KEY_W_LIGHT, false));
             w.put("ota", p.getBoolean(Prefs.KEY_W_OTA, true));
+            w.put("temp", p.getBoolean(Prefs.KEY_W_TEMP, false));
+            w.put("dayprog", p.getBoolean(Prefs.KEY_W_DAYPROG, false));
+            w.put("uptime", p.getBoolean(Prefs.KEY_W_UPTIME, false));
+            w.put("night", p.getBoolean(Prefs.KEY_W_NIGHT, true));
             cfg.put("widgets", w);
         } catch (Exception ignored) {}
         return cfg;
+    }
+
+    private static void maybeSelfHeal(final Context c, int fails, String errMsg) {
+        long now = System.currentTimeMillis();
+        if (fails == 3 && !wasOfflineLogged) {
+            wasOfflineLogged = true;
+            ClockLogger.log(c, "wifi", "error", "Потеряна связь с сайтом", errMsg);
+        }
+        // Stage 1: Android WifiManager reassociate (after 5 fails, cooldown 60s)
+        if (fails >= 5 && (now - lastSoftHealMs) > 60_000L) {
+            lastSoftHealMs = now;
+            healingNow = true;
+            try {
+                WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
+                    wm.reassociate();
+                    wm.reconnect();
+                }
+                ClockLogger.log(c, "wifi", "warn", "Автовосстановление Wi-Fi (шаг 1)", "Переподключение WifiManager (ошибок: " + fails + ")");
+            } catch (Exception ignored) {
+            } finally {
+                healingNow = false;
+            }
+        }
+        // Stage 2: Root wpa_cli reassociate + route cache flush (after 9 fails, cooldown 5 min)
+        else if (fails >= 9 && (now - lastRootReassocMs) > 5 * 60_000L) {
+            lastRootReassocMs = now;
+            healingNow = true;
+            try {
+                boolean ok = PowerHelper.softReassociateWifiRoot();
+                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
+                        "Автовосстановление Wi-Fi (шаг 2)", "wpa_cli reassociate + сброс кэша маршрутов");
+            } finally {
+                healingNow = false;
+            }
+        }
+        // Stage 3: Full root Wi-Fi radio bounce (after 15 fails, cooldown 15 min)
+        else if (fails >= 15 && (now - lastWifiBounceMs) > 15 * 60_000L) {
+            lastWifiBounceMs = now;
+            healingNow = true;
+            try {
+                boolean ok = PowerHelper.bounceWifiRoot();
+                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
+                        "Перезапуск Wi-Fi адаптера (шаг 3)", "svc wifi disable/enable (ошибок: " + fails + ")");
+            } finally {
+                healingNow = false;
+            }
+        }
     }
 
     public static void sendHeartbeat(Context c, int batPct, boolean charging, float batTemp,
@@ -205,9 +389,13 @@ public class SiteSync {
 
         SharedPreferences p = Prefs.get(c);
         String token = p.getString(Prefs.KEY_SITE_TOKEN, null);
-        if (token == null || token.length() < 8) return;
-        String base = p.getString(Prefs.KEY_SITE_BASE, Prefs.DEFAULT_SITE_BASE);
+        if (token == null || token.length() < 8) {
+            currentlyOnline = false;
+            return;
+        }
+        if (!SYNC_IN_FLIGHT.compareAndSet(false, true)) return;
 
+        String base = p.getString(Prefs.KEY_SITE_BASE, Prefs.DEFAULT_SITE_BASE);
         try {
             boolean dirty = p.getBoolean(Prefs.KEY_SITE_DIRTY, false);
             long dirtyAtSent = p.getLong(Prefs.KEY_SITE_DIRTY_AT, 0L);
@@ -225,12 +413,15 @@ public class SiteSync {
             req.put("wifiRssi", lastWifiRssi);
             req.put("wifiPct", lastWifiPct);
             req.put("lightLux", lightLux);
+            req.put("effectiveNight", lastEffectiveNight);
+            req.put("screenSleeping", lastScreenSleeping);
             req.put("clientNow", System.currentTimeMillis());
             req.put("appVersion", OtaUpdater.getLocalVersionName(c));
             req.put("versionCode", OtaUpdater.getLocalVersionCode(c));
             req.put("uptimeSec", SystemClock.elapsedRealtime() / 1000L);
             req.put("otaStatus", p.getString(Prefs.KEY_OTA_LAST_STATUS, ""));
             req.put("knownVersion", knownVer);
+            req.put("failCount", FAIL_COUNT.get());
 
             if (dirty) {
                 req.put("configDirty", true);
@@ -239,11 +430,30 @@ public class SiteSync {
                 req.put("config", exportLocalConfig(c));
             }
 
+            JSONArray pendingLogs = ClockLogger.peekPendingBatch(c);
+            if (pendingLogs.length() > 0) {
+                req.put("logs", pendingLogs);
+            }
+
             String resp = postJson(c, base + "/api/clock/device/heartbeat", req.toString(), token);
             JSONObject j = new JSONObject(resp);
             if (!j.optBoolean("paired", true)) {
+                currentlyOnline = false;
                 p.edit().remove(Prefs.KEY_SITE_TOKEN).putString(Prefs.KEY_SITE_STATUS, "Отвязано").commit();
+                ClockLogger.log(c, "sync", "warn", "Устройство отвязано сайтом", "Требуется повторная привязка по коду");
                 return;
+            }
+
+            if (pendingLogs.length() > 0) {
+                ClockLogger.ackPendingBatch(c, pendingLogs.length());
+            }
+
+            int prevFails = FAIL_COUNT.getAndSet(0);
+            currentlyOnline = true;
+            lastSuccessMs = System.currentTimeMillis();
+            if (wasOfflineLogged || prevFails >= 3) {
+                wasOfflineLogged = false;
+                ClockLogger.log(c, "wifi", "ok", "Связь с сайтом восстановлена", "После " + prevFails + " ошибок");
             }
             p.edit().putString(Prefs.KEY_SITE_STATUS, "Онлайн").commit();
 
@@ -253,7 +463,6 @@ public class SiteSync {
             boolean localEditInFlight = p.getBoolean(Prefs.KEY_SITE_DIRTY, false) && (currentDirtyAt != dirtyAtSent);
 
             if (localEditInFlight) {
-                // User made a newer local edit while this heartbeat was in flight; keep dirty=true so next push sends it!
                 if (configApplied && remoteVer > knownVer) {
                     p.edit().putInt(Prefs.KEY_SITE_CONFIG_VER, remoteVer).commit();
                 }
@@ -282,7 +491,12 @@ public class SiteSync {
                 }
             }
         } catch (Exception e) {
-            p.edit().putString(Prefs.KEY_SITE_STATUS, "Нет связи").commit();
+            currentlyOnline = false;
+            int fails = FAIL_COUNT.incrementAndGet();
+            p.edit().putString(Prefs.KEY_SITE_STATUS, fails >= 3 ? "Нет связи (" + fails + ")" : "Повтор...").commit();
+            maybeSelfHeal(c, fails, e.getMessage());
+        } finally {
+            SYNC_IN_FLIGHT.set(false);
         }
     }
 
@@ -302,6 +516,23 @@ public class SiteSync {
         }
         if (cfg.has("otaAutoUpdate")) ed.putBoolean(Prefs.KEY_OTA_AUTO_UPDATE, cfg.optBoolean("otaAutoUpdate", true));
         if (cfg.has("otaIntervalHours")) ed.putInt(Prefs.KEY_OTA_INTERVAL_HOURS, cfg.optInt("otaIntervalHours", 6));
+
+        // v1.3.0 config fields
+        if (cfg.has("autoBrightness")) ed.putBoolean(Prefs.KEY_AUTO_BRIGHTNESS, cfg.optBoolean("autoBrightness", false));
+        if (cfg.has("autoNightDark")) ed.putBoolean(Prefs.KEY_AUTO_NIGHT_DARK, cfg.optBoolean("autoNightDark", false));
+        if (cfg.has("nightLuxThreshold")) ed.putInt(Prefs.KEY_NIGHT_LUX_THRESHOLD, Math.max(0, Math.min(40, cfg.optInt("nightLuxThreshold", 3))));
+        if (cfg.has("nightScheduleEnabled")) ed.putBoolean(Prefs.KEY_NIGHT_SCHEDULE_ENABLED, cfg.optBoolean("nightScheduleEnabled", false));
+        if (cfg.has("nightStart")) ed.putString(Prefs.KEY_NIGHT_START, cfg.optString("nightStart", "23:00"));
+        if (cfg.has("nightEnd")) ed.putString(Prefs.KEY_NIGHT_END, cfg.optString("nightEnd", "07:00"));
+        if (cfg.has("screenOffScheduleEnabled")) ed.putBoolean(Prefs.KEY_SCREEN_OFF_SCHEDULE_ENABLED, cfg.optBoolean("screenOffScheduleEnabled", false));
+        if (cfg.has("screenOffStart")) ed.putString(Prefs.KEY_SCREEN_OFF_START, cfg.optString("screenOffStart", "01:00"));
+        if (cfg.has("screenOffEnd")) ed.putString(Prefs.KEY_SCREEN_OFF_END, cfg.optString("screenOffEnd", "06:30"));
+        if (cfg.has("screenOffManual")) ed.putBoolean(Prefs.KEY_SCREEN_OFF_MANUAL, cfg.optBoolean("screenOffManual", false));
+        if (cfg.has("soundWakeEnabled")) ed.putBoolean(Prefs.KEY_SOUND_WAKE_ENABLED, cfg.optBoolean("soundWakeEnabled", false));
+        if (cfg.has("soundWakeMode")) ed.putString(Prefs.KEY_SOUND_WAKE_MODE, cfg.optString("soundWakeMode", "snap"));
+        if (cfg.has("soundWakeSensitivity")) ed.putInt(Prefs.KEY_SOUND_WAKE_SENS, Math.max(1, Math.min(100, cfg.optInt("soundWakeSensitivity", 65))));
+        if (cfg.has("soundWakeHoldSec")) ed.putInt(Prefs.KEY_SOUND_WAKE_HOLD_SEC, Math.max(10, Math.min(300, cfg.optInt("soundWakeHoldSec", 30))));
+        if (cfg.has("showConnOverlay")) ed.putBoolean(Prefs.KEY_SHOW_CONN_OVERLAY, cfg.optBoolean("showConnOverlay", true));
 
         JSONArray ef = cfg.optJSONArray("enabledFaces");
         if (ef != null && ef.length() > 0) {
@@ -341,11 +572,16 @@ public class SiteSync {
             if (w.has("alarm")) ed.putBoolean(Prefs.KEY_W_ALARM, w.optBoolean("alarm"));
             if (w.has("light")) ed.putBoolean(Prefs.KEY_W_LIGHT, w.optBoolean("light"));
             if (w.has("ota")) ed.putBoolean(Prefs.KEY_W_OTA, w.optBoolean("ota"));
+            if (w.has("temp")) ed.putBoolean(Prefs.KEY_W_TEMP, w.optBoolean("temp"));
+            if (w.has("dayprog")) ed.putBoolean(Prefs.KEY_W_DAYPROG, w.optBoolean("dayprog"));
+            if (w.has("uptime")) ed.putBoolean(Prefs.KEY_W_UPTIME, w.optBoolean("uptime"));
+            if (w.has("night")) ed.putBoolean(Prefs.KEY_W_NIGHT, w.optBoolean("night"));
         }
 
         ed.commit();
         AlarmHelper.scheduleAlarm(c);
         AlarmHelper.scheduleOtaCheck(c);
+        AlarmHelper.scheduleWatchdog(c);
     }
 
     public static File getRingtonesDir(Context c) {
@@ -414,7 +650,6 @@ public class SiteSync {
                             }
                         }
                     }
-                    // Prune deleted ringtones
                     File[] local = dir.listFiles();
                     if (local != null) {
                         for (File f : local) {
@@ -455,14 +690,12 @@ public class SiteSync {
         String id = rt.getString("id");
         String ext = rt.optString("ext", ".mp3");
 
-        // Save local copy immediately so phone can play it right away
         File out = new File(getRingtonesDir(c), id + ext);
         FileOutputStream fos = new FileOutputStream(out);
         fos.write(data);
         fos.flush();
         fos.close();
 
-        // Add to local ringtone list cache and sync bumped configVersion so next edit doesn't conflict
         JSONArray rtsArr = j.optJSONArray("ringtones");
         SharedPreferences.Editor ed = p.edit();
         if (rtsArr != null) {
@@ -477,6 +710,7 @@ public class SiteSync {
             ed.putInt(Prefs.KEY_SITE_CONFIG_VER, newVer);
         }
         ed.commit();
+        ClockLogger.log(c, "alarm", "ok", "Загружена мелодия", fileName);
         return id;
     }
 
@@ -491,7 +725,7 @@ public class SiteSync {
             URL u = new URL(base + "/api/clock/device/ringtones/" + rtId);
             String host = u.getHost();
             int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
-            String ip = InetAddress.getByName(host).getHostAddress();
+            String ip = resolveHostFresh(host);
             String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
             File respFile = new File(c.getCacheDir(), "sync_del_" + Thread.currentThread().getId() + ".json");
 
@@ -508,18 +742,15 @@ public class SiteSync {
             cmd.add(u.toString());
 
             Process proc = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
-            InputStream es = proc.getErrorStream();
-            ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
-            byte[] tmp = new byte[512];
-            int n;
-            while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
-            int rc = proc.waitFor();
+            int rc = waitForWithTimeout(proc, 18_000L);
             if (rc != 0) {
                 respFile.delete();
                 throw new Exception("curl(" + rc + ")");
             }
             FileInputStream fis = new FileInputStream(respFile);
             ByteArrayOutputStream rbuf = new ByteArrayOutputStream();
+            byte[] tmp = new byte[512];
+            int n;
             while ((n = fis.read(tmp)) != -1) rbuf.write(tmp, 0, n);
             fis.close();
             respFile.delete();
@@ -534,6 +765,7 @@ public class SiteSync {
             if (j.has("config")) applyRemoteConfig(c, j.getJSONObject("config"));
             int newVer = j.optInt("configVersion", -1);
             if (newVer > 0) p.edit().putInt(Prefs.KEY_SITE_CONFIG_VER, newVer).putBoolean(Prefs.KEY_SITE_DIRTY, false).commit();
+            ClockLogger.log(c, "alarm", "ok", "Удалена мелодия", rtId);
         }
     }
 
@@ -547,5 +779,6 @@ public class SiteSync {
         ring.putExtra("is_test", true);
         ring.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         c.startActivity(ring);
+        ClockLogger.log(c, "web", "alarm", "ok", "Тест звонка запущен", cmd.optString("label", "Тест звонка"));
     }
 }

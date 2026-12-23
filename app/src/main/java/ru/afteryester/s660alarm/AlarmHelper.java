@@ -12,6 +12,7 @@ public class AlarmHelper {
     private static final int REQ_SNOOZE = 1002;
     private static final int REQ_OTA = 2001;
     private static final int REQ_BOOT_RETRY = 3001;
+    private static final int REQ_WATCHDOG = 3002;
 
     public static AlarmItem findNextAlarm(List<AlarmItem> list, long nowMs) {
         if (list == null || list.isEmpty()) return null;
@@ -123,5 +124,23 @@ public class AlarmHelper {
         PendingIntent pi = PendingIntent.getBroadcast(c, REQ_BOOT_RETRY, i, PendingIntent.FLAG_UPDATE_CURRENT);
         am.cancel(pi);
         am.setExact(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + delayMs, pi);
+    }
+
+    /** Periodic self-healing watchdog: keeps S660 Clock alive if OS/vendor kills it. */
+    public static void scheduleWatchdog(Context c) {
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        Intent i = new Intent(c, BootReceiver.class);
+        i.setAction(BootReceiver.ACTION_ENSURE_STARTED);
+        PendingIntent pi = PendingIntent.getBroadcast(c, REQ_WATCHDOG, i, PendingIntent.FLAG_UPDATE_CURRENT);
+        am.cancel(pi);
+        if (!Prefs.get(c).getBoolean(Prefs.KEY_AUTO_START_BOOT, true)) return;
+        long intervalMs = 15L * 60_000L;
+        am.setInexactRepeating(
+                AlarmManager.RTC_WAKEUP,
+                System.currentTimeMillis() + intervalMs,
+                intervalMs,
+                pi
+        );
     }
 }
