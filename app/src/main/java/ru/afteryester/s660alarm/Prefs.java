@@ -111,6 +111,8 @@ public class Prefs {
     public static final String KEY_SITE_DIRTY_AT = "site_config_dirty_at";
     public static final String KEY_PAIR_CODE = "pair_code";
     public static final String KEY_SITE_STATUS = "site_status";
+    public static final String KEY_LAST_GOOD_IP = "last_good_ip";
+    public static final String KEY_LAST_GOOD_HOST = "last_good_host";
 
     public static final String DEFAULT_GITHUB_MANIFEST =
             "https://raw.githubusercontent.com/afteryester-sys/s660-alarm/main/releases/version.json";

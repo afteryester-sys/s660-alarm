@@ -3,6 +3,9 @@ package ru.afteryester.s660alarm;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
+import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.SystemClock;
 import android.util.Base64;
@@ -39,14 +42,25 @@ public class SiteSync {
     private static final AtomicBoolean SYNC_IN_FLIGHT = new AtomicBoolean(false);
     private static final AtomicInteger FAIL_COUNT = new AtomicInteger(0);
 
+    private static final String FALLBACK_SITE_HOST = "afteryester.ru";
+    private static final String FALLBACK_SITE_IP = "45.130.151.244";
+    private static final long STALE_IN_FLIGHT_MS = 30_000L;
+
     private static volatile long lastPushScheduled = 0L;
     private static volatile long lastSuccessMs = 0L;
+    private static volatile long lastSuccessMonoMs = 0L;
+    private static volatile long syncStartedMonoMs = 0L;
+    private static volatile long offlineSinceMonoMs = 0L;
     private static volatile long lastSoftHealMs = 0L;
     private static volatile long lastRootReassocMs = 0L;
     private static volatile long lastWifiBounceMs = 0L;
+    private static volatile String lastGoodHost = "";
+    private static volatile String lastGoodIp = "";
+    private static volatile Process activeCurlProcess = null;
     private static volatile boolean wasOfflineLogged = false;
     private static volatile boolean currentlyOnline = false;
     private static volatile boolean healingNow = false;
+    private static volatile boolean reconnectingManual = false;
 
     // Cached latest telemetry for immediate pushSoon() calls
     public static volatile int lastBat = 80;
@@ -64,11 +78,12 @@ public class SiteSync {
     public static volatile boolean lastScreenSleeping = false;
 
     public static boolean isOnline() {
-        return currentlyOnline && lastSuccessMs > 0L && (System.currentTimeMillis() - lastSuccessMs) < 18_000L;
+        long mono = lastSuccessMonoMs;
+        return currentlyOnline && mono > 0L && (SystemClock.elapsedRealtime() - mono) < 18_000L;
     }
 
     public static boolean isHealing() {
-        return healingNow;
+        return healingNow || reconnectingManual;
     }
 
     public static int getFailCount() {
@@ -79,27 +94,110 @@ public class SiteSync {
         return lastSuccessMs;
     }
 
+    /** Smooth poll backoff so MT6582 isn't flooded with overlapping curl processes during outages. */
+    public static long recommendedPollDelayMs() {
+        int f = FAIL_COUNT.get();
+        if (f < 3) return 2500L;
+        if (f < 6) return 4000L;
+        if (f < 12) return 6000L;
+        if (f < 20) return 8000L;
+        return 10_000L;
+    }
+
+    private static boolean hasWifiIp(Context c) {
+        try {
+            WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null && wm.isWifiEnabled()) {
+                WifiInfo wi = wm.getConnectionInfo();
+                if (wi != null && wi.getNetworkId() != -1 && wi.getIpAddress() != 0) {
+                    return true;
+                }
+            }
+            ConnectivityManager cm = (ConnectivityManager) c.getApplicationContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                NetworkInfo ni = cm.getActiveNetworkInfo();
+                if (ni != null && ni.isConnected()) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static boolean waitForWifiIp(Context c, long maxWaitMs) {
+        long deadline = SystemClock.elapsedRealtime() + maxWaitMs;
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (hasWifiIp(c)) return true;
+            try { Thread.sleep(500L); } catch (InterruptedException e) { return hasWifiIp(c); }
+        }
+        return hasWifiIp(c);
+    }
+
+    private static void abortHungCurl() {
+        Process p = activeCurlProcess;
+        if (p != null) {
+            try { p.destroy(); } catch (Throwable ignored) {}
+            activeCurlProcess = null;
+        }
+    }
+
     public static void forceResetAndReconnect(final Context c) {
-        FAIL_COUNT.set(0);
-        wasOfflineLogged = false;
-        ClockLogger.log(c, "sync", "info", "Ручное переподключение", "Перезапуск канала синхронизации");
+        forceResetAndReconnect(c, null);
+    }
+
+    public static void forceResetAndReconnect(final Context c, final OnRemoteConfigListener listener) {
+        if (reconnectingManual) return;
+        reconnectingManual = true;
+        final Context appCtx = c.getApplicationContext();
+        ClockLogger.log(appCtx, "sync", "info", "Ручное переподключение", "Проверка канала связи (DNS + IP-резерв)");
         new Thread(new Runnable() {
             @Override public void run() {
                 healingNow = true;
                 try {
+                    abortHungCurl();
+                    SYNC_IN_FLIGHT.set(false);
+                    syncStartedMonoMs = 0L;
+
+                    // Step 1: Try reaching the site RIGHT AWAY without tearing down a healthy Wi-Fi link
+                    sendHeartbeat(appCtx, lastBat, lastCharging, lastBatTemp, lastRamFree, lastRamTotal, lastWifi, lastLux, listener);
+                    if (isOnline()) {
+                        ClockLogger.log(appCtx, "sync", "ok", "Переподключение выполнено", "Связь восстановлена без сброса Wi-Fi");
+                        return;
+                    }
+
+                    // Step 2: Wi-Fi reconnect if disconnected or quick probe failed, then wait for IP
                     try {
-                        WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                        WifiManager wm = (WifiManager) appCtx.getSystemService(Context.WIFI_SERVICE);
                         if (wm != null) {
                             if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
-                            wm.reassociate();
-                            wm.reconnect();
+                            if (!hasWifiIp(appCtx)) {
+                                wm.reconnect();
+                            } else {
+                                wm.reassociate();
+                            }
                         }
                     } catch (Exception ignored) {}
+                    waitForWifiIp(appCtx, 8000L);
+
+                    SYNC_IN_FLIGHT.set(false);
+                    sendHeartbeat(appCtx, lastBat, lastCharging, lastBatTemp, lastRamFree, lastRamTotal, lastWifi, lastLux, listener);
+                    if (isOnline()) {
+                        ClockLogger.log(appCtx, "sync", "ok", "Переподключение выполнено", "После переподключения Wi-Fi");
+                        return;
+                    }
+
+                    // Step 3: Root wpa_cli reassociate + route cache flush, wait for IP, final retry
                     PowerHelper.softReassociateWifiRoot();
-                    try { Thread.sleep(1500L); } catch (InterruptedException ignored) {}
-                    sendHeartbeat(c, lastBat, lastCharging, lastBatTemp, lastRamFree, lastRamTotal, lastWifi, lastLux, null);
+                    waitForWifiIp(appCtx, 6000L);
+                    SYNC_IN_FLIGHT.set(false);
+                    sendHeartbeat(appCtx, lastBat, lastCharging, lastBatTemp, lastRamFree, lastRamTotal, lastWifi, lastLux, listener);
+                    if (isOnline()) {
+                        ClockLogger.log(appCtx, "sync", "ok", "Переподключение выполнено", "После сброса маршрутов");
+                    } else {
+                        ClockLogger.log(appCtx, "sync", "warn", "Сайт пока недоступен",
+                                "Ошибок: " + FAIL_COUNT.get() + ", IP Wi-Fi: " + (hasWifiIp(appCtx) ? "есть" : "нет"));
+                    }
                 } finally {
                     healingNow = false;
+                    reconnectingManual = false;
                 }
             }
         }).start();
@@ -142,27 +240,155 @@ public class SiteSync {
         }
     }
 
-    private static String resolveHostFresh(String host) throws Exception {
-        InetAddress[] addrs = InetAddress.getAllByName(host);
-        if (addrs != null && addrs.length > 0) {
-            // Prefer IPv4 for MTK Android 4.4 Wi-Fi reliability
-            for (InetAddress a : addrs) {
-                String ha = a.getHostAddress();
-                if (ha != null && ha.indexOf(':') < 0) return ha;
-            }
-            return addrs[0].getHostAddress();
+    private static String getFallbackIp(Context c, String host) {
+        if (host == null || host.length() == 0) return null;
+        if (host.equalsIgnoreCase(lastGoodHost) && lastGoodIp != null && lastGoodIp.length() > 0) {
+            return lastGoodIp;
         }
-        return InetAddress.getByName(host).getHostAddress();
+        if (c != null) {
+            try {
+                SharedPreferences p = Prefs.get(c);
+                String savedHost = p.getString(Prefs.KEY_LAST_GOOD_HOST, "");
+                String savedIp = p.getString(Prefs.KEY_LAST_GOOD_IP, "");
+                if (host.equalsIgnoreCase(savedHost) && savedIp != null && savedIp.length() > 0) {
+                    lastGoodHost = savedHost;
+                    lastGoodIp = savedIp;
+                    return savedIp;
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (FALLBACK_SITE_HOST.equalsIgnoreCase(host)) return FALLBACK_SITE_IP;
+        return null;
+    }
+
+    private static void saveGoodIp(Context c, String host, String ip) {
+        if (host == null || ip == null || ip.length() < 4) return;
+        if (host.equalsIgnoreCase(lastGoodHost) && ip.equals(lastGoodIp)) return;
+        lastGoodHost = host;
+        lastGoodIp = ip;
+        if (c != null) {
+            try {
+                Prefs.get(c).edit()
+                        .putString(Prefs.KEY_LAST_GOOD_HOST, host)
+                        .putString(Prefs.KEY_LAST_GOOD_IP, ip)
+                        .commit();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    /**
+     * Resolves hostname on a daemon thread with strict timeout so KitKat netd DNS hangs
+     * never deadlock SYNC_LOCK. Falls back to lastGoodIp (and known server IP for afteryester.ru).
+     */
+    private static String resolveHostWithTimeout(final String host, long timeoutMs) {
+        final String[] holder = new String[] { null };
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    InetAddress[] addrs = InetAddress.getAllByName(host);
+                    if (addrs != null && addrs.length > 0) {
+                        for (InetAddress a : addrs) {
+                            String ha = a.getHostAddress();
+                            if (ha != null && ha.indexOf(':') < 0) {
+                                holder[0] = ha;
+                                return;
+                            }
+                        }
+                        holder[0] = addrs[0].getHostAddress();
+                    }
+                } catch (Throwable ignored) {}
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        try {
+            t.join(timeoutMs);
+        } catch (InterruptedException ignored) {}
+        return holder[0];
+    }
+
+    public static String resolveHostWithFallback(Context c, String host, long timeoutMs) {
+        String dnsIp = resolveHostWithTimeout(host, timeoutMs);
+        if (dnsIp != null && dnsIp.length() > 0) return dnsIp;
+        return getFallbackIp(c, host);
+    }
+
+    private static String execCurlPost(Context c, String urlStr, String host, int port, String resolveIp,
+                                       File bodyFile, File respFile, String token) throws Exception {
+        List<String> cmd = new ArrayList<String>();
+        cmd.add(OtaUpdater.CURL_BIN);
+        cmd.add("-sS");
+        cmd.add("-k");
+        cmd.add("--connect-timeout"); cmd.add("9");
+        cmd.add("--max-time"); cmd.add("20");
+        cmd.add("-X"); cmd.add("POST");
+        cmd.add("-H"); cmd.add("Content-Type: application/json");
+        if (token != null && token.length() > 0) {
+            cmd.add("-H"); cmd.add("X-Clock-Token: " + token);
+        }
+        if (resolveIp != null && resolveIp.length() > 0) {
+            String target = resolveIp.contains(":") ? ("[" + resolveIp + "]") : resolveIp;
+            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + target);
+        }
+        cmd.add("--data-binary"); cmd.add("@" + bodyFile.getAbsolutePath());
+        cmd.add("-o"); cmd.add(respFile.getAbsolutePath());
+        cmd.add(urlStr);
+
+        Process p = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
+        activeCurlProcess = p;
+        final ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
+        final InputStream es = p.getErrorStream();
+        Thread errReader = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    byte[] tmp = new byte[512];
+                    int n;
+                    while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
+                } catch (Throwable ignored) {}
+            }
+        });
+        errReader.start();
+
+        int rc;
+        try {
+            rc = waitForWithTimeout(p, 24_000L);
+        } finally {
+            activeCurlProcess = null;
+            try { errReader.join(500L); } catch (InterruptedException ignored) {}
+        }
+
+        if (rc != 0) {
+            respFile.delete();
+            throw new Exception("curl(" + rc + "): " + new String(ebuf.toByteArray(), "UTF-8").trim());
+        }
+        FileInputStream fis = new FileInputStream(respFile);
+        ByteArrayOutputStream rbuf = new ByteArrayOutputStream();
+        byte[] rb = new byte[2048];
+        int n;
+        while ((n = fis.read(rb)) != -1) rbuf.write(rb, 0, n);
+        fis.close();
+        respFile.delete();
+        return new String(rbuf.toByteArray(), "UTF-8");
+    }
+
+    private static boolean isRetryableNetError(String msg) {
+        if (msg == null) return false;
+        return msg.contains("curl(6)") || msg.contains("curl(7)") || msg.contains("curl(28)")
+                || msg.contains("curl(35)") || msg.contains("curl(52)") || msg.contains("curl(56)")
+                || msg.contains("timeout");
     }
 
     public static String postJson(Context c, String urlStr, String jsonBody, String token) throws Exception {
-        synchronized (SYNC_LOCK) {
-            URL u = new URL(urlStr);
-            String host = u.getHost();
-            int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
-            String ip = resolveHostFresh(host);
-            String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
+        URL u = new URL(urlStr);
+        String host = u.getHost();
+        int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
 
+        // Resolve DNS OUTSIDE SYNC_LOCK with strict timeout so stuck netd never deadlocks sync
+        String dnsIp = resolveHostWithTimeout(host, 3000L);
+        String fallbackIp = getFallbackIp(c, host);
+        String primaryIp = (dnsIp != null && dnsIp.length() > 0) ? dnsIp : fallbackIp;
+
+        synchronized (SYNC_LOCK) {
             File bodyFile = new File(c.getCacheDir(), "sync_req_" + Thread.currentThread().getId() + ".json");
             File respFile = new File(c.getCacheDir(), "sync_resp_" + Thread.currentThread().getId() + ".json");
             FileOutputStream fos = new FileOutputStream(bodyFile);
@@ -170,56 +396,40 @@ public class SiteSync {
             fos.flush();
             fos.close();
 
-            List<String> cmd = new ArrayList<String>();
-            cmd.add(OtaUpdater.CURL_BIN);
-            cmd.add("-sS");
-            cmd.add("-k");
-            cmd.add("--connect-timeout"); cmd.add("7");
-            cmd.add("--max-time"); cmd.add("18");
-            cmd.add("-X"); cmd.add("POST");
-            cmd.add("-H"); cmd.add("Content-Type: application/json");
-            if (token != null && token.length() > 0) {
-                cmd.add("-H"); cmd.add("X-Clock-Token: " + token);
-            }
-            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
-            cmd.add("--data-binary"); cmd.add("@" + bodyFile.getAbsolutePath());
-            cmd.add("-o"); cmd.add(respFile.getAbsolutePath());
-            cmd.add(urlStr);
-
-            Process p = Runtime.getRuntime().exec(cmd.toArray(new String[0]));
-            final ByteArrayOutputStream ebuf = new ByteArrayOutputStream();
-            final InputStream es = p.getErrorStream();
-            Thread errReader = new Thread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        byte[] tmp = new byte[512];
-                        int n;
-                        while ((n = es.read(tmp)) != -1) ebuf.write(tmp, 0, n);
-                    } catch (Throwable ignored) {}
-                }
-            });
-            errReader.start();
-
-            int rc;
             try {
-                rc = waitForWithTimeout(p, 22_000L);
+                try {
+                    String out = execCurlPost(c, urlStr, host, port, primaryIp, bodyFile, respFile, token);
+                    if (primaryIp != null && primaryIp.length() > 0) saveGoodIp(c, host, primaryIp);
+                    return out;
+                } catch (Exception firstErr) {
+                    if (!isRetryableNetError(firstErr.getMessage())) throw firstErr;
+                    // Alternate route retry: if DNS IP failed try fallback IP; otherwise let static curl resolve natively
+                    String retryIp = null;
+                    boolean tryAlt = false;
+                    if (dnsIp != null && fallbackIp != null && !dnsIp.equals(fallbackIp)) {
+                        retryIp = fallbackIp;
+                        tryAlt = true;
+                    } else if (primaryIp != null) {
+                        // Retry letting curl do its own lookup (bypasses broken Java DNS cache)
+                        retryIp = null;
+                        tryAlt = true;
+                    }
+                    if (!tryAlt) throw firstErr;
+                    try {
+                        String out = execCurlPost(c, urlStr, host, port, retryIp, bodyFile, respFile, token);
+                        if (retryIp != null && retryIp.length() > 0) saveGoodIp(c, host, retryIp);
+                        return out;
+                    } catch (Exception retryErr) {
+                        if (dnsIp == null && fallbackIp != null) {
+                            throw new Exception(retryErr.getMessage() + " [DNS недоступен, пробовали IP " + fallbackIp + "]");
+                        }
+                        throw retryErr;
+                    }
+                }
             } finally {
-                try { errReader.join(500L); } catch (InterruptedException ignored) {}
                 bodyFile.delete();
-            }
-
-            if (rc != 0) {
                 respFile.delete();
-                throw new Exception("curl(" + rc + "): " + new String(ebuf.toByteArray(), "UTF-8").trim());
             }
-            FileInputStream fis = new FileInputStream(respFile);
-            ByteArrayOutputStream rbuf = new ByteArrayOutputStream();
-            byte[] rb = new byte[2048];
-            int n;
-            while ((n = fis.read(rb)) != -1) rbuf.write(rb, 0, n);
-            fis.close();
-            respFile.delete();
-            return new String(rbuf.toByteArray(), "UTF-8");
         }
     }
 
@@ -267,6 +477,8 @@ public class SiteSync {
                             .commit();
                     currentlyOnline = true;
                     lastSuccessMs = System.currentTimeMillis();
+                    lastSuccessMonoMs = SystemClock.elapsedRealtime();
+                    offlineSinceMonoMs = 0L;
                     FAIL_COUNT.set(0);
                     ClockLogger.log(c, "sync", "ok", "Привязка к сайту", "Подключено к afteryester.ru");
                     if (j.has("config")) applyRemoteConfig(c, j.getJSONObject("config"));
@@ -345,48 +557,68 @@ public class SiteSync {
     }
 
     private static void maybeSelfHeal(final Context c, int fails, String errMsg) {
-        long now = System.currentTimeMillis();
+        long mono = SystemClock.elapsedRealtime();
+        if (offlineSinceMonoMs == 0L) offlineSinceMonoMs = mono;
+        long offlineMs = mono - offlineSinceMonoMs;
+
         if (fails == 3 && !wasOfflineLogged) {
             wasOfflineLogged = true;
             ClockLogger.log(c, "wifi", "error", "Потеряна связь с сайтом", errMsg);
         }
-        // Stage 1: Android WifiManager reassociate (after 5 fails, cooldown 60s)
-        if (fails >= 5 && (now - lastSoftHealMs) > 60_000L) {
-            lastSoftHealMs = now;
+
+        boolean wifiHasIp = hasWifiIp(c);
+        // Never tear down a healthy Wi-Fi link on brief DNS/ISP/VPS blips; act faster only when Wi-Fi actually dropped
+        long s1Offline = wifiHasIp ? 60_000L : 10_000L;
+        int  s1Fails   = wifiHasIp ? 8       : 2;
+        long s1Cd      = wifiHasIp ? 180_000L : 45_000L;
+
+        long s2Offline = wifiHasIp ? 180_000L : 60_000L;
+        int  s2Fails   = wifiHasIp ? 18       : 8;
+        long s2Cd      = wifiHasIp ? 600_000L : 180_000L;
+
+        long s3Offline = wifiHasIp ? 360_000L : 150_000L;
+        int  s3Fails   = wifiHasIp ? 30       : 15;
+        long s3Cd      = wifiHasIp ? 1_200_000L : 600_000L;
+
+        // Check highest eligible stage FIRST so Stage 1 never starves Stage 2/3
+        if (fails >= s3Fails && offlineMs >= s3Offline && (mono - lastWifiBounceMs) > s3Cd) {
+            lastWifiBounceMs = mono;
+            healingNow = true;
+            try {
+                boolean ok = PowerHelper.bounceWifiRoot();
+                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
+                        "Перезапуск Wi-Fi адаптера (шаг 3)",
+                        "svc wifi disable/enable (" + (offlineMs / 1000L) + "с, ошибок: " + fails + ")");
+            } finally {
+                healingNow = false;
+            }
+        } else if (fails >= s2Fails && offlineMs >= s2Offline && (mono - lastRootReassocMs) > s2Cd) {
+            lastRootReassocMs = mono;
+            healingNow = true;
+            try {
+                boolean ok = PowerHelper.softReassociateWifiRoot();
+                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
+                        "Автовосстановление Wi-Fi (шаг 2)",
+                        "wpa_cli reassociate + сброс маршрутов (" + (offlineMs / 1000L) + "с)");
+            } finally {
+                healingNow = false;
+            }
+        } else if (fails >= s1Fails && offlineMs >= s1Offline && (mono - lastSoftHealMs) > s1Cd) {
+            lastSoftHealMs = mono;
             healingNow = true;
             try {
                 WifiManager wm = (WifiManager) c.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
                     if (!wm.isWifiEnabled()) wm.setWifiEnabled(true);
-                    wm.reassociate();
-                    wm.reconnect();
+                    if (wifiHasIp) {
+                        wm.reassociate();
+                    } else {
+                        wm.reconnect();
+                    }
                 }
-                ClockLogger.log(c, "wifi", "warn", "Автовосстановление Wi-Fi (шаг 1)", "Переподключение WifiManager (ошибок: " + fails + ")");
+                ClockLogger.log(c, "wifi", "warn", "Автовосстановление Wi-Fi (шаг 1)",
+                        (wifiHasIp ? "Мягкий reassociate" : "Повторное подключение Wi-Fi") + " (" + (offlineMs / 1000L) + "с, ошибок: " + fails + ")");
             } catch (Exception ignored) {
-            } finally {
-                healingNow = false;
-            }
-        }
-        // Stage 2: Root wpa_cli reassociate + route cache flush (after 9 fails, cooldown 5 min)
-        else if (fails >= 9 && (now - lastRootReassocMs) > 5 * 60_000L) {
-            lastRootReassocMs = now;
-            healingNow = true;
-            try {
-                boolean ok = PowerHelper.softReassociateWifiRoot();
-                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
-                        "Автовосстановление Wi-Fi (шаг 2)", "wpa_cli reassociate + сброс кэша маршрутов");
-            } finally {
-                healingNow = false;
-            }
-        }
-        // Stage 3: Full root Wi-Fi radio bounce (after 15 fails, cooldown 15 min)
-        else if (fails >= 15 && (now - lastWifiBounceMs) > 15 * 60_000L) {
-            lastWifiBounceMs = now;
-            healingNow = true;
-            try {
-                boolean ok = PowerHelper.bounceWifiRoot();
-                ClockLogger.log(c, "wifi", ok ? "warn" : "error",
-                        "Перезапуск Wi-Fi адаптера (шаг 3)", "svc wifi disable/enable (ошибок: " + fails + ")");
             } finally {
                 healingNow = false;
             }
@@ -405,7 +637,18 @@ public class SiteSync {
             currentlyOnline = false;
             return;
         }
-        if (!SYNC_IN_FLIGHT.compareAndSet(false, true)) return;
+        if (!SYNC_IN_FLIGHT.compareAndSet(false, true)) {
+            long started = syncStartedMonoMs;
+            if (started > 0L && (SystemClock.elapsedRealtime() - started) > STALE_IN_FLIGHT_MS) {
+                abortHungCurl();
+                syncStartedMonoMs = 0L;
+                SYNC_IN_FLIGHT.set(false);
+                if (!SYNC_IN_FLIGHT.compareAndSet(false, true)) return;
+            } else {
+                return;
+            }
+        }
+        syncStartedMonoMs = SystemClock.elapsedRealtime();
 
         String base = p.getString(Prefs.KEY_SITE_BASE, Prefs.DEFAULT_SITE_BASE);
         try {
@@ -471,6 +714,8 @@ public class SiteSync {
             int prevFails = FAIL_COUNT.getAndSet(0);
             currentlyOnline = true;
             lastSuccessMs = System.currentTimeMillis();
+            lastSuccessMonoMs = SystemClock.elapsedRealtime();
+            offlineSinceMonoMs = 0L;
             if (wasOfflineLogged || prevFails >= 3) {
                 wasOfflineLogged = false;
                 ClockLogger.log(c, "wifi", "ok", "Связь с сайтом восстановлена", "После " + prevFails + " ошибок");
@@ -533,6 +778,7 @@ public class SiteSync {
             p.edit().putString(Prefs.KEY_SITE_STATUS, fails >= 3 ? "Нет связи (" + fails + ")" : "Повтор...").commit();
             maybeSelfHeal(c, fails, e.getMessage());
         } finally {
+            syncStartedMonoMs = 0L;
             SYNC_IN_FLIGHT.set(false);
         }
     }
@@ -768,12 +1014,12 @@ public class SiteSync {
             throw new Exception("Сначала подключите сайт в Настройках");
         }
         String base = p.getString(Prefs.KEY_SITE_BASE, Prefs.DEFAULT_SITE_BASE);
+        URL u = new URL(base + "/api/clock/device/ringtones/" + rtId);
+        String host = u.getHost();
+        int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
+        String ip = resolveHostWithFallback(c, host, 3500L);
+        String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
         synchronized (SYNC_LOCK) {
-            URL u = new URL(base + "/api/clock/device/ringtones/" + rtId);
-            String host = u.getHost();
-            int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
-            String ip = resolveHostFresh(host);
-            String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
             File respFile = new File(c.getCacheDir(), "sync_del_" + Thread.currentThread().getId() + ".json");
 
             List<String> cmd = new ArrayList<String>();
@@ -784,7 +1030,9 @@ public class SiteSync {
             cmd.add("--max-time"); cmd.add("15");
             cmd.add("-X"); cmd.add("DELETE");
             cmd.add("-H"); cmd.add("X-Clock-Token: " + token);
-            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
+            if (resolveTarget != null && resolveTarget.length() > 0) {
+                cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
+            }
             cmd.add("-o"); cmd.add(respFile.getAbsolutePath());
             cmd.add(u.toString());
 

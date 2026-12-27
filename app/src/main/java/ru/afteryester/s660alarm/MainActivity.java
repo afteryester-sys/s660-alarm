@@ -128,6 +128,27 @@ public class MainActivity extends Activity implements SensorEventListener {
         }
     };
 
+    private final SiteSync.OnRemoteConfigListener remoteSyncListener = new SiteSync.OnRemoteConfigListener() {
+        @Override public void onConfigUpdated() {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    SharedPreferences p = Prefs.get(MainActivity.this);
+                    evaluateModesAndBrightness(false);
+                    int f = p.getInt(Prefs.KEY_FACE, 0);
+                    if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
+                    if (alarmsDrawer != null) {
+                        alarmsDrawer.applyTheme(clockView.effectiveNightTarget, Prefs.getAccentColor(MainActivity.this));
+                        if (alarmsDrawer.isOpen()) alarmsDrawer.refresh();
+                    }
+                    SettingsActivity.notifyRemoteConfigUpdated();
+                }
+            });
+        }
+        @Override public void onRemoteCommand(final JSONObject cmd) {
+            handleRemoteCmd(cmd);
+        }
+    };
+
     private final Runnable syncTick = new Runnable() {
         @Override public void run() {
             new Thread(new Runnable() {
@@ -141,30 +162,11 @@ public class MainActivity extends Activity implements SensorEventListener {
                             clockView.ramTotalMb,
                             clockView.wifiLabel,
                             clockView.lightLux,
-                            new SiteSync.OnRemoteConfigListener() {
-                                @Override public void onConfigUpdated() {
-                                    runOnUiThread(new Runnable() {
-                                        @Override public void run() {
-                                            SharedPreferences p = Prefs.get(MainActivity.this);
-                                            evaluateModesAndBrightness(false);
-                                            int f = p.getInt(Prefs.KEY_FACE, 0);
-                                            if (f >= 0 && f < Prefs.FACE_COUNT) showBanner(Prefs.FACE_NAMES[f]);
-                                            if (alarmsDrawer != null) {
-                                                alarmsDrawer.applyTheme(clockView.effectiveNightTarget, Prefs.getAccentColor(MainActivity.this));
-                                                if (alarmsDrawer.isOpen()) alarmsDrawer.refresh();
-                                            }
-                                            SettingsActivity.notifyRemoteConfigUpdated();
-                                        }
-                                    });
-                                }
-                                @Override public void onRemoteCommand(final JSONObject cmd) {
-                                    handleRemoteCmd(cmd);
-                                }
-                            }
+                            remoteSyncListener
                     );
                 }
             }).start();
-            handler.postDelayed(this, 2500L);
+            handler.postDelayed(this, SiteSync.recommendedPollDelayMs());
         }
     };
 
@@ -242,7 +244,7 @@ public class MainActivity extends Activity implements SensorEventListener {
                 }
             });
         } else if ("reconnect".equals(type)) {
-            SiteSync.forceResetAndReconnect(getApplicationContext());
+            SiteSync.forceResetAndReconnect(getApplicationContext(), remoteSyncListener);
             runOnUiThread(new Runnable() {
                 @Override public void run() { showBanner("Переподключение..."); }
             });

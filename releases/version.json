@@ -1,7 +1,7 @@
 {
-  "versionCode": 18,
-  "versionName": "1.7.1",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.1/s660-alarm.apk",
-  "sha256": "0851383305a348d62162935a1854887528aa6bd3d13e00c42cf4fd773ea39273",
-  "notes": "Точная программная синхронизация времени с мировым NTP (через serverNow на VPS, точность < 1 сек, без root); поправка сохраняется после перезагрузки и автоматически учитывается в циферблатах, виджетах (день/год/луна), расписаниях и будильниках AlarmManager."
+  "versionCode": 19,
+  "versionName": "1.7.2",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.2/s660-alarm.apk",
+  "sha256": "43d1c9c470e8158ae355bcb492dbd5befc6279a6802ad8f22c1777c835c3bb53",
+  "notes": "Исправлено переподключение и обрывы связи: DNS с таймаутом 3с и резервным IP (45.130.151.244 + кэш последнего рабочего IP) без блокировки SYNC_LOCK; умное автовосстановление (не сбрасывает живой Wi-Fi на коротких сбоях DNS/сервера); сброс зависшего curl и плавный backoff опроса."
 }

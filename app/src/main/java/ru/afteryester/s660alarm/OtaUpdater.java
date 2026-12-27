@@ -86,9 +86,8 @@ public class OtaUpdater {
         return f.exists() && f.canExecute();
     }
 
-    private static String resolveHost(String host) throws Exception {
-        InetAddress addr = InetAddress.getByName(host);
-        return addr.getHostAddress();
+    private static String resolveHost(Context c, String host) {
+        return SiteSync.resolveHostWithFallback(c, host, 3500L);
     }
 
     public static void downloadFileWithCurl(String urlStr, File outFile, String headerName, String headerVal, int maxRedirects) throws Exception {
@@ -98,7 +97,7 @@ public class OtaUpdater {
             String host = u.getHost();
             String proto = u.getProtocol();
             int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(proto) ? 443 : 80);
-            String ip = resolveHost(host);
+            String ip = resolveHost(null, host);
             String resolveTarget = (ip != null && ip.contains(":")) ? ("[" + ip + "]") : ip;
 
             File hdrFile = new File(outFile.getParentFile(), outFile.getName() + ".hdr");
@@ -115,7 +114,9 @@ public class OtaUpdater {
             if (headerName != null && headerVal != null && headerName.length() > 0 && headerVal.length() > 0) {
                 cmd.add("-H"); cmd.add(headerName + ": " + headerVal);
             }
-            cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
+            if (resolveTarget != null && resolveTarget.length() > 0) {
+                cmd.add("--resolve"); cmd.add(host + ":" + port + ":" + resolveTarget);
+            }
             cmd.add("-D"); cmd.add(hdrFile.getAbsolutePath());
             cmd.add("-o"); cmd.add(outFile.getAbsolutePath());
             cmd.add(current);
