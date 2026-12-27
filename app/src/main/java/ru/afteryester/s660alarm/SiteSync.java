@@ -43,8 +43,8 @@ public class SiteSync {
     private static final AtomicInteger FAIL_COUNT = new AtomicInteger(0);
 
     private static final String FALLBACK_SITE_HOST = "afteryester.ru";
-    private static final String FALLBACK_SITE_IP = "45.130.151.244";
-    private static final long STALE_IN_FLIGHT_MS = 30_000L;
+    private static final String[] FALLBACK_SITE_IPS = new String[] { "213.155.10.11", "45.130.151.244" };
+    private static final long STALE_IN_FLIGHT_MS = 40_000L;
 
     private static volatile long lastPushScheduled = 0L;
     private static volatile long lastSuccessMs = 0L;
@@ -257,8 +257,46 @@ public class SiteSync {
                 }
             } catch (Throwable ignored) {}
         }
-        if (FALLBACK_SITE_HOST.equalsIgnoreCase(host)) return FALLBACK_SITE_IP;
+        if (FALLBACK_SITE_HOST.equalsIgnoreCase(host)) return FALLBACK_SITE_IPS[0];
         return null;
+    }
+
+    private static void addUniqueIp(List<String> list, String ip) {
+        if (ip == null || ip.length() == 0) return;
+        for (int i = 0; i < list.size(); i++) {
+            if (ip.equals(list.get(i))) return;
+        }
+        list.add(ip);
+    }
+
+    /** Builds ordered failover IP candidates: lastGoodIp -> fresh DNS -> Riga direct -> Moscow proxy -> native curl DNS. */
+    private static List<String> buildCandidateIps(Context c, String host, String dnsIp) {
+        List<String> list = new ArrayList<String>();
+        String saved = null;
+        if (host != null && host.equalsIgnoreCase(lastGoodHost) && lastGoodIp != null && lastGoodIp.length() > 0) {
+            saved = lastGoodIp;
+        } else if (c != null && host != null) {
+            try {
+                SharedPreferences p = Prefs.get(c);
+                String sh = p.getString(Prefs.KEY_LAST_GOOD_HOST, "");
+                String si = p.getString(Prefs.KEY_LAST_GOOD_IP, "");
+                if (host.equalsIgnoreCase(sh) && si != null && si.length() > 0) {
+                    saved = si;
+                    lastGoodHost = sh;
+                    lastGoodIp = si;
+                }
+            } catch (Throwable ignored) {}
+        }
+        addUniqueIp(list, saved);
+        addUniqueIp(list, dnsIp);
+        if (FALLBACK_SITE_HOST.equalsIgnoreCase(host)) {
+            for (int i = 0; i < FALLBACK_SITE_IPS.length; i++) {
+                addUniqueIp(list, FALLBACK_SITE_IPS[i]);
+            }
+        }
+        // null entry at end means: let static curl resolve natively without --resolve
+        list.add(null);
+        return list;
     }
 
     private static void saveGoodIp(Context c, String host, String ip) {
@@ -314,13 +352,13 @@ public class SiteSync {
     }
 
     private static String execCurlPost(Context c, String urlStr, String host, int port, String resolveIp,
-                                       File bodyFile, File respFile, String token) throws Exception {
+                                       File bodyFile, File respFile, String token, int connectTimeoutSec, int maxTimeSec) throws Exception {
         List<String> cmd = new ArrayList<String>();
         cmd.add(OtaUpdater.CURL_BIN);
         cmd.add("-sS");
         cmd.add("-k");
-        cmd.add("--connect-timeout"); cmd.add("9");
-        cmd.add("--max-time"); cmd.add("20");
+        cmd.add("--connect-timeout"); cmd.add(Integer.toString(connectTimeoutSec));
+        cmd.add("--max-time"); cmd.add(Integer.toString(maxTimeSec));
         cmd.add("-X"); cmd.add("POST");
         cmd.add("-H"); cmd.add("Content-Type: application/json");
         if (token != null && token.length() > 0) {
@@ -351,7 +389,7 @@ public class SiteSync {
 
         int rc;
         try {
-            rc = waitForWithTimeout(p, 24_000L);
+            rc = waitForWithTimeout(p, (maxTimeSec + 4L) * 1000L);
         } finally {
             activeCurlProcess = null;
             try { errReader.join(500L); } catch (InterruptedException ignored) {}
@@ -384,9 +422,9 @@ public class SiteSync {
         int port = u.getPort() > 0 ? u.getPort() : ("https".equalsIgnoreCase(u.getProtocol()) ? 443 : 80);
 
         // Resolve DNS OUTSIDE SYNC_LOCK with strict timeout so stuck netd never deadlocks sync
-        String dnsIp = resolveHostWithTimeout(host, 3000L);
-        String fallbackIp = getFallbackIp(c, host);
-        String primaryIp = (dnsIp != null && dnsIp.length() > 0) ? dnsIp : fallbackIp;
+        String dnsIp = resolveHostWithTimeout(host, 2500L);
+        List<String> candidates = buildCandidateIps(c, host, dnsIp);
+        String prevGood = lastGoodIp;
 
         synchronized (SYNC_LOCK) {
             File bodyFile = new File(c.getCacheDir(), "sync_req_" + Thread.currentThread().getId() + ".json");
@@ -397,35 +435,34 @@ public class SiteSync {
             fos.close();
 
             try {
-                try {
-                    String out = execCurlPost(c, urlStr, host, port, primaryIp, bodyFile, respFile, token);
-                    if (primaryIp != null && primaryIp.length() > 0) saveGoodIp(c, host, primaryIp);
-                    return out;
-                } catch (Exception firstErr) {
-                    if (!isRetryableNetError(firstErr.getMessage())) throw firstErr;
-                    // Alternate route retry: if DNS IP failed try fallback IP; otherwise let static curl resolve natively
-                    String retryIp = null;
-                    boolean tryAlt = false;
-                    if (dnsIp != null && fallbackIp != null && !dnsIp.equals(fallbackIp)) {
-                        retryIp = fallbackIp;
-                        tryAlt = true;
-                    } else if (primaryIp != null) {
-                        // Retry letting curl do its own lookup (bypasses broken Java DNS cache)
-                        retryIp = null;
-                        tryAlt = true;
-                    }
-                    if (!tryAlt) throw firstErr;
+                Exception lastErr = null;
+                int maxTries = Math.min(candidates.size(), 3);
+                for (int i = 0; i < maxTries; i++) {
+                    String ip = candidates.get(i);
+                    int ct = (i == 0) ? 5 : 6;
+                    int mt = (i == 0) ? 10 : 12;
                     try {
-                        String out = execCurlPost(c, urlStr, host, port, retryIp, bodyFile, respFile, token);
-                        if (retryIp != null && retryIp.length() > 0) saveGoodIp(c, host, retryIp);
-                        return out;
-                    } catch (Exception retryErr) {
-                        if (dnsIp == null && fallbackIp != null) {
-                            throw new Exception(retryErr.getMessage() + " [DNS недоступен, пробовали IP " + fallbackIp + "]");
+                        String out = execCurlPost(c, urlStr, host, port, ip, bodyFile, respFile, token, ct, mt);
+                        if (ip != null && ip.length() > 0) {
+                            boolean switched = (prevGood != null && prevGood.length() > 0 && !prevGood.equals(ip));
+                            saveGoodIp(c, host, ip);
+                            if (switched) {
+                                try {
+                                    ClockLogger.log(c, "wifi", "ok", "Переключён маршрут связи",
+                                            prevGood + " → " + ip + " (прямой резерв)");
+                                } catch (Throwable ignored) {}
+                            }
                         }
-                        throw retryErr;
+                        return out;
+                    } catch (Exception err) {
+                        lastErr = err;
+                        if (!isRetryableNetError(err.getMessage())) throw err;
                     }
                 }
+                if (dnsIp == null && lastErr != null) {
+                    throw new Exception(lastErr.getMessage() + " [DNS недоступен, перебраны резервные IP]");
+                }
+                throw lastErr != null ? lastErr : new Exception("Не удалось подключиться");
             } finally {
                 bodyFile.delete();
                 respFile.delete();

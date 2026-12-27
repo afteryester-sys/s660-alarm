@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "1.7.2",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.2/s660-alarm.apk",
-  "sha256": "43d1c9c470e8158ae355bcb492dbd5befc6279a6802ad8f22c1777c835c3bb53",
-  "notes": "Исправлено переподключение и обрывы связи: DNS с таймаутом 3с и резервным IP (45.130.151.244 + кэш последнего рабочего IP) без блокировки SYNC_LOCK; умное автовосстановление (не сбрасывает живой Wi-Fi на коротких сбоях DNS/сервера); сброс зависшего curl и плавный backoff опроса."
+  "versionCode": 20,
+  "versionName": "1.7.3",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.3/s660-alarm.apk",
+  "sha256": "575cee6fe4e5b69681ea6d1bb6835c228dda39f5e041d5f74cd3e3ef29672669",
+  "notes": "Двойное резервирование маршрута связи (Москва 45.130.151.244 ↔ Рига напрямую 213.155.10.11): при любом зависании или сбросе TLS на московском прокси часы автоматически переключаются на прямой канал Риги за ~5 сек и запоминают рабочий IP."
 }
