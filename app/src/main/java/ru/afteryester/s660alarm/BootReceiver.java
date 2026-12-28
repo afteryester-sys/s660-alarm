@@ -33,11 +33,12 @@ public class BootReceiver extends BroadcastReceiver {
             boolean anyFg = MainActivity.isInForeground()
                     || SettingsActivity.isInForeground()
                     || AlarmRingActivity.isRinging();
-            if (isReplaced || !anyFg) {
+            boolean screenOn = PowerHelper.isScreenInteractive(context);
+            if (isReplaced || (!anyFg && (!isRetry || screenOn))) {
                 launchMain(context);
-                if (isRetry && !anyFg) {
+                if (isRetry && !anyFg && screenOn) {
                     ClockLogger.log(context, "boot", "warn", "Автовосстановление часов",
-                            "Процесс перезапущен сторожевым таймером");
+                            "Возврат на главный экран сторожевым таймером");
                 }
             }
             if (!isRetry && !isUnlock) {

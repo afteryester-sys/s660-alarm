@@ -406,14 +406,20 @@ public class SiteSync {
         while ((n = fis.read(rb)) != -1) rbuf.write(rb, 0, n);
         fis.close();
         respFile.delete();
-        return new String(rbuf.toByteArray(), "UTF-8");
+        String out = new String(rbuf.toByteArray(), "UTF-8");
+        String trimmed = out.trim();
+        if (!trimmed.startsWith("{")) {
+            // Proxy/nginx HTML 502/504 page or truncated response -> retry on alternate VPS IP
+            throw new Exception("non-json response (502/proxy)");
+        }
+        return out;
     }
 
     private static boolean isRetryableNetError(String msg) {
         if (msg == null) return false;
         return msg.contains("curl(6)") || msg.contains("curl(7)") || msg.contains("curl(28)")
                 || msg.contains("curl(35)") || msg.contains("curl(52)") || msg.contains("curl(56)")
-                || msg.contains("timeout");
+                || msg.contains("timeout") || msg.contains("non-json");
     }
 
     public static String postJson(Context c, String urlStr, String jsonBody, String token) throws Exception {
@@ -540,7 +546,7 @@ public class SiteSync {
             cfg.put("autoStartOnBoot", p.getBoolean(Prefs.KEY_AUTO_START_BOOT, true));
             cfg.put("otaAutoCheck", Prefs.isOtaAutoCheck(c));
             cfg.put("otaAutoUpdate", Prefs.isOtaAutoUpdate(c));
-            cfg.put("otaIntervalHours", p.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 6));
+            cfg.put("otaIntervalHours", p.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 1));
 
             // v1.3.0 Smart brightness / night / sleep / sound wake / connection overlay
             cfg.put("autoBrightness", p.getBoolean(Prefs.KEY_AUTO_BRIGHTNESS, false));
@@ -802,6 +808,11 @@ public class SiteSync {
                 syncRingtonesAsync(c.getApplicationContext(), rts);
             }
 
+            int latestVc = j.optInt("latestVersionCode", 0);
+            if (latestVc > 0) {
+                OtaUpdater.maybeAutoTriggerFromHeartbeat(c.getApplicationContext(), latestVc);
+            }
+
             JSONArray cmds = j.optJSONArray("commands");
             if (cmds != null && listener != null) {
                 for (int i = 0; i < cmds.length(); i++) {
@@ -835,7 +846,7 @@ public class SiteSync {
             ed.putBoolean(Prefs.KEY_OTA_AUTO, chk);
         }
         if (cfg.has("otaAutoUpdate")) ed.putBoolean(Prefs.KEY_OTA_AUTO_UPDATE, cfg.optBoolean("otaAutoUpdate", true));
-        if (cfg.has("otaIntervalHours")) ed.putInt(Prefs.KEY_OTA_INTERVAL_HOURS, cfg.optInt("otaIntervalHours", 6));
+        if (cfg.has("otaIntervalHours")) ed.putInt(Prefs.KEY_OTA_INTERVAL_HOURS, cfg.optInt("otaIntervalHours", 1));
 
         // v1.3.0 config fields
         if (cfg.has("autoBrightness")) ed.putBoolean(Prefs.KEY_AUTO_BRIGHTNESS, cfg.optBoolean("autoBrightness", false));

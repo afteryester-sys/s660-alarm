@@ -29,6 +29,8 @@ import javax.net.ssl.HttpsURLConnection;
 public class OtaUpdater {
     public static final String CURL_BIN = "/data/local/s660-curl";
     private static final AtomicBoolean OTA_RUNNING = new AtomicBoolean(false);
+    private static volatile int lastAutoTriggerVc = 0;
+    private static volatile long lastAutoTriggerMs = 0L;
 
     public interface Callback {
         void onStatus(String msg);
@@ -310,6 +312,9 @@ public class OtaUpdater {
             try {
                 fetchToFile(c, appendCacheBust(url), tmpJson);
                 String body = readFileUtf8(tmpJson);
+                if (body == null || !body.trim().startsWith("{")) {
+                    throw new Exception("Ответ не JSON (HTML/прокси)");
+                }
                 JSONObject j = new JSONObject(body);
                 int vc = j.getInt("versionCode");
                 String vn = j.optString("versionName", "?");
@@ -338,6 +343,27 @@ public class OtaUpdater {
         ClockLogger.log(c, "ota", "error", "Ошибка проверки OTA", lastErr);
         if (cb != null) cb.onDone(false, errMsg);
         return null;
+    }
+
+    /** Instant automatic OTA trigger pushed via heartbeat latestVersionCode (15-min cooldown per build). */
+    public static void maybeAutoTriggerFromHeartbeat(final Context c, final int latestVc) {
+        if (c == null || latestVc <= getLocalVersionCode(c)) return;
+        if (!Prefs.isOtaAutoCheck(c) || !Prefs.isOtaAutoUpdate(c)) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (latestVc == lastAutoTriggerVc && lastAutoTriggerMs > 0L && (now - lastAutoTriggerMs) < 15 * 60_000L) {
+            return;
+        }
+        if (OTA_RUNNING.get()) return;
+        lastAutoTriggerVc = latestVc;
+        lastAutoTriggerMs = now;
+        final Context appCtx = c.getApplicationContext();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                ClockLogger.log(appCtx, "ota", "info", "Автообновление по сигналу сервера",
+                        "Доступен build " + latestVc);
+                checkAndMaybeInstall(appCtx, true, null);
+            }
+        }).start();
     }
 
     public static void checkAndMaybeInstall(Context c, boolean autoInstall, Callback cb) {

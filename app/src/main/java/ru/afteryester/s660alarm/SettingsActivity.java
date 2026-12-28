@@ -1460,7 +1460,7 @@ public class SettingsActivity extends Activity {
         otaCard.addView(sectionSub("Интервал автопоиска"));
         LinearLayout ivRow = new LinearLayout(this);
         ivRow.setOrientation(LinearLayout.HORIZONTAL);
-        int curIv = prefs.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 6);
+        int curIv = prefs.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 1);
         int[] ivs = new int[]{1, 3, 6, 12, 24};
         for (int i = 0; i < ivs.length; i++) {
             final int h = ivs[i];

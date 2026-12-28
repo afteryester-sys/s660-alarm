@@ -1,7 +1,7 @@
 {
-  "versionCode": 20,
-  "versionName": "1.7.3",
-  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.3/s660-alarm.apk",
-  "sha256": "575cee6fe4e5b69681ea6d1bb6835c228dda39f5e041d5f74cd3e3ef29672669",
-  "notes": "Двойное резервирование маршрута связи (Москва 45.130.151.244 ↔ Рига напрямую 213.155.10.11): при любом зависании или сбросе TLS на московском прокси часы автоматически переключаются на прямой канал Риги за ~5 сек и запоминают рабочий IP."
+  "versionCode": 21,
+  "versionName": "1.7.4",
+  "apkUrl": "https://github.com/afteryester-sys/s660-alarm/releases/download/v1.7.4/s660-alarm.apk",
+  "sha256": "2e4affbe151eaeb721334c864c0bc94967b18befb9d094a9905d887a25ec843e",
+  "notes": "Постоянный foreground-сервис ClockSyncService с PARTIAL_WAKE_LOCK (не засыпает и не выгружается Android 4.4.2), обработка HTML/502-ответов прокси с переключением Москва ↔ Рига, полностью автоматический поиск и установка обновлений каждый 1 час (exact AlarmManager + таймер в сервисе + мгновенный триггер latestVersionCode в heartbeat)."
 }

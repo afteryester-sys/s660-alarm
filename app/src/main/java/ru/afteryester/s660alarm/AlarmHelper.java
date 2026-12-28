@@ -106,13 +106,13 @@ public class AlarmHelper {
 
         if (!Prefs.isOtaAutoCheck(c)) return;
 
-        int hours = p.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 6);
+        int hours = p.getInt(Prefs.KEY_OTA_INTERVAL_HOURS, 1);
         if (hours < 1) hours = 1;
         long intervalMs = hours * 3600_000L;
-        am.setInexactRepeating(
+        // Use exact alarm on KitKat 4.4.2 and reschedule inside OtaCheckReceiver for guaranteed hourly checks
+        am.setExact(
                 AlarmManager.RTC_WAKEUP,
                 System.currentTimeMillis() + intervalMs,
-                intervalMs,
                 pi
         );
     }

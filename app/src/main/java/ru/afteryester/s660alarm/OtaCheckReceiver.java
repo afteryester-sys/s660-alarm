@@ -12,6 +12,8 @@ public class OtaCheckReceiver extends BroadcastReceiver {
         final boolean autoInstall = Prefs.isOtaAutoUpdate(context);
         final PendingResult pending = goAsync();
         final Context appCtx = context.getApplicationContext();
+        // Always reschedule next exact hourly check immediately
+        AlarmHelper.scheduleOtaCheck(appCtx);
         PowerManager pm = (PowerManager) appCtx.getSystemService(Context.POWER_SERVICE);
         final PowerManager.WakeLock wl = pm != null
                 ? pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "s660alarm:ota")
